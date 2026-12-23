@@ -4,8 +4,8 @@ import {
   traverse, buildModuleIndex, Suppressions, emptyResult,
 } from '../internal.js';
 import { isPublicByDesign } from './public-by-design.js';
-import { foreignHandlers, exportedBinding, authorizationChecks } from './route-reexports.js';
-import type { ForeignHandler } from './route-reexports.js';
+import { boundAccessorMethod } from './auth-accessor.js';
+import { foreignHandlers, exportedBinding, authorizationChecks, type ForeignHandler } from './route-reexports.js';
 import { isChainedWrite, SQL_TAG, WRITE_TAG, writtenArgs } from './write-calls.js';
 import {
   authHelpersFor, isAccessorOnly, isUserLookup, memberPath, resolveWrapper,
@@ -1074,7 +1074,7 @@ function analyseFunction(
     const isSupabaseGetSession = SUPABASE_GET_SESSION.test(full) || sessionOnly.has(full);
     // `admin.auth().deleteUser(uid)`, `(await clerkClient()).users.getUser(id)`: the auth-named
     // call only hands back an admin client. The call made on it is judged on its own.
-    const accessorOnly = isAccessorOnly(methodCalledOnResult(inner));
+    const accessorOnly = isAccessorOnly(methodCalledOnResult(inner) ?? boundAccessorMethod(inner));
     // `clerkClient.users.getUser(id)`, `admin.auth().getUser(uid)`, or `getUser(id)` on an id
     // the caller supplied: looking a user up is not checking who is calling.
     const firstArg = inner.node.arguments?.[0];

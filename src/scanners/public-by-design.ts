@@ -30,16 +30,52 @@
  * any of that puts the finding back where it was.
  * ------------------------------------------------------------------------- */
 
-/** Route paths that are unauthenticated by design. */
+/**
+ * Endpoint names that are unauthenticated by design. Matched against the endpoint's own
+ * last segment, whole or as a hyphen part (`contact-us`, `newsletter-signup`), but not
+ * with a part from `NOT_INTAKE`: `api/leads/route.ts` is public intake, while
+ * `admin/leads/[id]` (a DELETE on one lead) ends in a dynamic segment and
+ * `users/[id]/login-as` is impersonation. Both had matched when any segment counted.
+ */
 const PUBLIC_BY_DESIGN_ROUTE =
-  /(^|\/|-)(login|signin|sign-in|register|signup|sign-up|forgot-password|reset-password|verify-email|resend-verification|magic-link|contact|lead|leads|waitlist|subscribe|unsubscribe|newsletter)(\/|-|\.|$)/i;
+  /^(login|signin|sign-in|register|signup|sign-up|forgot-password|reset-password|verify-email|resend-verification|magic-link|contact|lead|leads|waitlist|subscribe|unsubscribe|newsletter)$/i;
+
+/** Hyphen parts that turn an intake name into something else: `login-as`, `lead-export`. */
+const NOT_INTAKE = /^(as|impersonate|export|exports|download|delete|purge|bulk|all|list|admin)$/i;
+
+function isNamed(seg: string, names: RegExp): boolean {
+  if (names.test(seg)) return true;
+  const parts = seg.split('-');
+  if (parts.some((p) => NOT_INTAKE.test(p))) return false;
+  // Two-word names (`sign-in`, `forgot-password`) are tried as a pair as well.
+  for (let i = 0; i < parts.length; i++) {
+    if (names.test(parts[i]) || (i + 1 < parts.length && names.test(parts[i] + '-' + parts[i + 1]))) return true;
+  }
+  return false;
+}
+
+/** A segment that puts everything under it behind staff access, whatever it is named. */
+const PRIVILEGED_SEGMENT = /^(admin|admins|internal|staff|superadmin)$/i;
+
+/**
+ * The endpoint's own last segment, or null under a privileged segment. The file name is
+ * the segment for `pages/api/login.ts`; `route.ts` / `index.ts` defer to their folder.
+ * Route groups `(auth)` are not segments of the URL.
+ */
+function endpointSegment(relPath: string): string | null {
+  const segs = relPath.split('/').filter((s) => s && !/^\(.*\)$/.test(s));
+  const file = segs.pop() ?? '';
+  if (!/^(route|index)\.[^.]+$/i.test(file)) segs.push(file.replace(/\.[^.]+$/, ''));
+  if (segs.some((s) => PRIVILEGED_SEGMENT.test(s))) return null;
+  return segs[segs.length - 1] ?? null;
+}
 
 /**
  * Signing out only ends the caller's own session, so it needs no session to be
  * recognised -- unless it reads *who* to sign out from the request, which is the
  * one way a logout endpoint is a bug (`/logout` taking a `userId` from the body).
  */
-const LOGOUT_ROUTE = /(^|\/|-)(logout|log-out|signout|sign-out)(\/|-|\.|$)/i;
+const LOGOUT_ROUTE = /^(logout|log-out|signout|sign-out)$/i;
 
 /**
  * Action names that are unauthenticated by design, compared after dropping
@@ -93,8 +129,10 @@ export interface PublicByDesignInput {
  */
 export function isPublicByDesign(input: PublicByDesignInput): boolean {
   if (input.isRoute) {
-    if (PUBLIC_BY_DESIGN_ROUTE.test(input.relPath)) return true;
-    return LOGOUT_ROUTE.test(input.relPath) && !input.readsRequestInput;
+    const seg = endpointSegment(input.relPath);
+    if (seg === null) return false;
+    if (isNamed(seg, PUBLIC_BY_DESIGN_ROUTE)) return true;
+    return isNamed(seg, LOGOUT_ROUTE) && !input.readsRequestInput;
   }
   const n = normaliseName(input.name);
   if (PUBLIC_BY_DESIGN_ACTION.has(n)) return true;

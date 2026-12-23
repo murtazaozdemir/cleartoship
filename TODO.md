@@ -1493,6 +1493,18 @@ bugdetect finding (an unused import in `linear-regex.ts`). Local test run: 278/2
 failures are the session sandbox refusing to write or read `.env*` fixture files, not code — they
 need a run outside it (or CI) before anything here ships.
 
+**2026-12-23, later — the first eleven audit items fixed, most severe first.** Private keys
+(item 1: judged on the PEM body, and `.pem`/`.p8`/`id_*` files read at all), six RLS items (9–11,
+16, 17's `IF EXISTS ONLY`: `ALTER POLICY` modelled, the splitter fixed for `E'…'` and nested
+comments, migrations replayed in numeric order), and four CTS001 items: imported route handlers
+followed into their own file (18), Mongoose/Firebase/Prisma-raw/knex writes recognised (19), a
+named admin accessor (`const a = getAuth(); a.deleteUser(uid)`) no longer credited as auth (20),
+and public-by-design judged on the endpoint's own last segment so `admin/leads` and
+`users/[id]/login-as` are no longer waved through (21). Every fix has a look-alike that must stay
+clean, and each new test was run against the unfixed build first and failed there. For 20 and 21 the
+old and new builds were also run over 46 local apps: 56 CTS001 findings in both, none added or lost.
+CI green on every push; locally the same 9 sandbox-only `.env` failures.
+
 ## Open
 
 - **Self-audit 2026-12-23: 44 reproduced defects.** Every item was reproduced on a fixture with the
@@ -1569,10 +1581,16 @@ need a run outside it (or CI) before anything here ships.
       id as a payload written whole; `writtenArgs` now names the data-carrying arguments per verb.
       Still open from the item: no method-only fallback for actions (`supabase.rpc(…)` alone), and
       `$queryRawUnsafe('DELETE …')` text is not read.
-  20. FN critical — `const auth = getAuth(); auth.deleteUser(uid)` credits the admin accessor as
-      authentication (~1074); only the chained form is tested.
-  21. FN critical→low — public-by-design names match any segment and hyphen parts:
-      `admin/leads/[id]` DELETE, `users/[id]/login-as` (`public-by-design.ts` ~34).
+  20. ~~FN critical — `const auth = getAuth(); auth.deleteUser(uid)` credits the admin accessor~~
+      **Fixed 2026-12-23** (`auth-accessor.ts`): a result bound to a never-reassigned name, every
+      use of which is a method call (`a.deleteUser`, `c.users.deleteUser`), is an accessor like
+      the chained form. `if (!s.userId)` and `a.verifyIdToken(…)` still count. Not done: the
+      same shape inside a first-party helper (`auth-helpers.ts` walks the raw AST, no scope).
+  21. ~~FN critical→low — public-by-design names match any segment and hyphen parts~~ **Fixed
+      2026-12-23**: only the endpoint's own last segment counts (route groups dropped, `route.ts`
+      defers to its folder), never under `admin`/`internal`/`staff`, and a hyphen part from
+      `NOT_INTAKE` (`-as`, `-export`, `-delete` …) disqualifies it; `contact-us` still passes.
+      Corpus: 46 local apps, 56 CTS001 before and after, no finding added or lost.
   22. FN — CTS046 is cleared by any `headers.get(…)` (e.g. `user-agent`) or a bare `CRON_SECRET` mention.
   23. Wrong severity — `paths.ts`: `ROUTE_ROOT` anchored at `^` (monorepo `apps/web/app/` demoted),
       `DEV_TOOLING` beats route roots, affixed `*-test` beats them (`app/speed-test/`).

@@ -106,3 +106,50 @@ test('set and del stay unrecognised outside a database chain', async () => {
   });
   assert.deepEqual(r.findings.filter((f) => f.id === 'CTS001'), []);
 });
+
+test('an admin-SDK accessor bound to a name is not credited as authentication (item 20)', async () => {
+  const route = (body) => [
+    "import { getAuth } from 'firebase-admin/auth'",
+    "import { clerkClient, auth } from '@clerk/nextjs/server'",
+    'export async function POST(req: Request) {',
+    '  const { uid } = await req.json()',
+    ...body,
+    "  return Response.json({ ok: true })",
+    '}',
+  ];
+  const r = await run({
+    'app/api/named/route.ts': route(['  const a = getAuth()', '  await a.deleteUser(uid)']),
+    'app/api/member/route.ts': route(['  const c = await clerkClient()', '  await c.users.deleteUser(uid)']),
+    // Look-alikes that check the caller: the result is tested, or a property of it is read.
+    'app/api/tested/route.ts': route(['  const s = await auth()', "  if (!s.userId) return new Response('no', { status: 401 })", '  await db.user.delete({ where: { id: s.userId } })']),
+    'app/api/verify/route.ts': route(['  const a = getAuth()', "  const t = await a.verifyIdToken(req.headers.get('authorization') ?? '')", '  await db.user.delete({ where: { id: t.uid } })']),
+  });
+  const got = cts001(r);
+  assert.ok(got.some((g) => g.includes('app/api/named/')), got.join('\n'));
+  assert.ok(got.some((g) => g.includes('app/api/member/')), got.join('\n'));
+  assert.ok(!got.some((g) => g.includes('app/api/tested/')), got.join('\n'));
+  assert.ok(!got.some((g) => g.includes('app/api/verify/')), got.join('\n'));
+});
+
+test('public-by-design is the endpoint’s own last segment, whole, and never under admin (item 21)', async () => {
+  const del = (verb) => [`export async function ${verb}(req: Request) {`, '  const { id } = await req.json()', '  await db.lead.deleteMany({ where: { id } })', '  return Response.json({})', '}'];
+  const r = await run({
+    'app/api/admin/leads/route.ts': del('DELETE'),
+    'app/api/leads/[id]/route.ts': del('DELETE'),
+    'app/api/users/[id]/login-as/route.ts': del('POST'),
+    'app/api/lead-export/route.ts': del('POST'),
+    // Still public by design.
+    'app/api/leads/route.ts': del('POST'),
+    'app/(auth)/api/login/route.ts': del('POST'),
+    'app/api/contact-us/route.ts': del('POST'),
+    'pages/api/subscribe.ts': ['export default async function handler(req, res) {', '  await db.sub.create({ data: req.body })', '  res.json({})', '}'],
+  });
+  const got = cts001(r);
+  const sev = (p) => got.filter((g) => g.includes(p)).map((g) => g.split(' ')[0]);
+  for (const p of ['app/api/admin/leads/', 'app/api/leads/[id]/', 'login-as/', 'lead-export/']) {
+    assert.ok(sev(p).some((s) => s === 'critical' || s === 'high'), `${p}: ${got.join('\n')}`);
+  }
+  for (const p of ['app/api/leads/route', 'api/login/', 'contact-us/', 'pages/api/subscribe']) {
+    assert.ok(!sev(p).some((s) => s === 'critical' || s === 'high'), `${p}: ${got.join('\n')}`);
+  }
+});
