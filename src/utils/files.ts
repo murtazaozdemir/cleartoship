@@ -386,8 +386,7 @@ export function walk(
           skippedDirs.add(entry);
           continue;
         }
-        if (visited.has(real)) continue;
-        visited.add(real);
+        if (visited.has(real)) continue; // marked only once entered, below (an ignored link hid its target)
         // git never descends into an ignored directory, and neither do we —
         // which is also where most of the saving comes from. Unless git tracks
         // something inside it: then the walk goes in, and takes only the
@@ -437,6 +436,7 @@ export function walk(
           }
           if (ruledOut) ignoredButTracked = true;
         }
+        visited.add(real);
         stack.push({
           dir: full,
           rules: respect ? extendedAt(rules, full, readIgnore) : rules,

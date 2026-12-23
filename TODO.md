@@ -1527,6 +1527,11 @@ report its grant three times; repeated grants now merge.
 Agent rules: CTS083 no longer takes a `confirm` field of the tool's own input schema, or an
 `Authorization` header, for a person approving (31); and VG010's mismatched-quote `%` branch is
 fixed (the reproduced part of 35; the Python precision work remains, to be measured first).
+Scan core (26–30): an ignored symlink no longer hides its target, suppressions need a real
+comment, a named path outside the root is not read, three vacuous "clear"s are not clear any
+more, and SARIF URIs are URIs. One slip on the way: a test-file filter that matched nothing left
+`node --test` with no arguments, and it began running third-party test files under the gitignored
+`_reference/` before it was stopped; it wrote nothing (checked), and the filters use `xargs` now.
 Locally the same 9 sandbox-only `.env` failures throughout.
 
 ## Open
@@ -1658,15 +1663,21 @@ Locally the same 9 sandbox-only `.env` failures throughout.
       `pages` or `routes` directory sits above them; top-level `dist/`, `build/…/app/` and
       `node_modules` anywhere are still skipped. Corpus, items 24–25: 46 local apps, no medium-or-
       higher finding added or lost.
-  26. FN — an ignored symlink to a real directory marks the target visited before the ignore decision,
-      so the real directory is skipped (`files.ts` ~389).
-  27. FN — `"<!--"` earlier on a code line makes `cts-ignore` (a valid JS expression) a suppression
-      (`suppress.ts` ~80); `/* cts-ignore */ code;` suppresses the next line (~73).
-  28. Containment — an explicit `paths` entry that is a symlink out of the root is followed and its
-      snippets reported (in the Action, into a PR comment).
-  29. Vacuous clear — `--only` with an unknown id, `--min-severity critical` hiding highs from the
-      verdict/badge, an explicit path to an unscannable file: all exit 0 "clear".
-  30. SARIF URIs not percent-encoded (`#`, `%`, spaces); file-less findings get `uri: "."`.
+  26. ~~FN — an ignored symlink marks its target visited before the ignore decision~~ **Fixed
+      2026-12-23**: a directory is marked visited only once the walk enters it.
+  27. ~~FN — `"<!--"` earlier on a code line makes `cts-ignore` a suppression; `/* cts-ignore */
+      code;` suppresses the next line~~ **Fixed 2026-12-23**: `<!-- -->` counts only in markup
+      files, and the lookback walks only lines that are wholly comment.
+  28. ~~Containment — an explicit `paths` entry that is a symlink out of the root is followed~~
+      **Fixed 2026-12-23**: it is not walked, and the run says so and is incomplete.
+  29. ~~Vacuous clear — `--only` unknown id, `--min-severity` hiding highs from the verdict, a named
+      file nothing reads~~ **Fixed 2026-12-23**: an unknown `--only` id makes the run incomplete
+      (`--ignore`: a warning; ids from `src/data/rule-ids.ts`, a test keeps it in step with the
+      source); counts — so verdict and badge — are the whole run's, with a warning naming the highs
+      `--min-severity` hid; a named file that is not read is incomplete.
+  30. ~~SARIF URIs not percent-encoded; file-less findings get `uri: "."`~~ **Fixed 2026-12-23**:
+      each segment is encoded, and a file-less result has no `locations` (valid SARIF 2.1.0; not
+      checked against GitHub's upload, which may want one). Corpus for 26–27: 71 projects, no change.
 
   *Agent rules and VG010*
   31. ~~★ FN — CTS083 accepts any identifier in the tool as an approval gate, including a `confirm`

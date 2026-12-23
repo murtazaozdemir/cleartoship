@@ -28,6 +28,8 @@ export class Suppressions {
   /** Only when the language is unknown: a JS-style lexing, to rule out strings. */
   private jsSpans: Span[] | null = null;
   private readonly languageKnown: boolean;
+  /** Markup, where `<!-- … -->` is a comment. In JavaScript `"<!--"` is a string. */
+  private readonly markup: boolean;
 
   /** How far above a finding a comment block may start. */
   private static readonly MAX_LOOKBACK = 6;
@@ -56,6 +58,7 @@ export class Suppressions {
     }
     const languages = file ? languagesFor(file) : [];
     this.languageKnown = languages.length > 0;
+    this.markup = !file || /\.(md|mdx|markdown|html?|xml|svg|vue|svelte|astro)$/i.test(file);
     this.style =
       languages.length > 0
         ? commentStyleFor(languages)
@@ -70,8 +73,9 @@ export class Suppressions {
       const text = this.lines[candidate - 1];
       if (text === undefined) break;
       const trimmed = text.trim();
-      // Only walk upward through comments; any real code ends the block.
-      if (!/^(\/\/|\/\*|\*|#|--|<!--)/.test(trimmed) && trimmed !== '') break;
+      // Only walk upward through lines that are wholly comment; any real code ends the
+      // block. Starting with `/*` was enough before, so `/* cts-ignore */ code;` hid the next line.
+      if (trimmed !== '' && !this.commentOnly(candidate, text)) break;
       if (this.check(candidate, ruleId)) return true;
       if (trimmed === '') break;
     }
@@ -88,8 +92,19 @@ export class Suppressions {
     const span = spanAt(this.spans, index);
     if (span) return span.kind === 'comment';
     // `<!-- cleartoship-ignore -->` in Markdown/HTML, which the lexer does not model.
+    if (!this.markup) return false;
     const open = text.lastIndexOf('<!--', column);
     return open !== -1 && !text.slice(open, column).includes('-->');
+  }
+
+  /** Every non-blank character of the line is inside a comment. */
+  private commentOnly(line: number, text: string): boolean {
+    if (this.markup && /^\s*<!--/.test(text) && /-->\s*$|^(?!.*-->)/.test(text)) return true;
+    for (let c = 0; c < text.length; c++) {
+      if (/\s/.test(text[c]!)) continue;
+      if (!this.inComment(line, c, text)) return false;
+    }
+    return true;
   }
 
   private check(line: number, ruleId: string): boolean {

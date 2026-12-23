@@ -1,5 +1,5 @@
-import { resolve } from 'node:path';
-import { statSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { walk, safeRead, rel } from './utils/files.js';
@@ -7,7 +7,8 @@ import { redactFindings } from './utils/redact.js';
 import { takeParseFailures } from './utils/ast.js';
 import { detectFramework } from './utils/detect.js';
 import { SCANNERS, communityScanner } from './scanners/index.js';
-import { GUARDVIBE_CVE_RULE_IDS } from './vendor/guardvibe/index.js';
+import { GUARDVIBE_CVE_RULE_IDS, GUARDVIBE_RULES } from './vendor/guardvibe/index.js';
+import { CTS_RULE_IDS } from './data/rule-ids.js';
 import { SEVERITY_ORDER } from './types.js';
 import { normaliseOwasp, llmCategory } from './utils/owasp.js';
 import type { CheckSummary, Finding, ProjectContext, Severity } from './types.js';
@@ -76,9 +77,30 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
     }
   });
 
-  const walked = roots.map((r) =>
-    walk(r, { respectGitignore: !options.noGitignore, projectRoot: root }),
-  );
+  // A named path is held to the same containment as a symlink met in the walk: one that
+  // resolves outside the project (`paths: [vendor-config]` -> `~/.ssh`) was walked and
+  // its contents quoted — in the Action, into a pull-request comment. It is not read.
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  const rootReal = real(root);
+  const outsideRoots = roots.filter((r) => real(r) !== rootReal && !real(r).startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep));
+  const walked = roots
+    .filter((r) => !outsideRoots.includes(r))
+    .map((r) => walk(r, { respectGitignore: !options.noGitignore, projectRoot: root }));
+  // A file named outright that the walk does not read (`cleartoship logo.png`) was a clean
+  // run over nothing. Said, and counted as incomplete.
+  const unscannedRoots = roots.filter((r) => {
+    try {
+      return statSync(r).isFile() && !outsideRoots.includes(r) && !walked.some((w) => w.files.includes(r));
+    } catch {
+      return false;
+    }
+  });
   const files = [...new Set(walked.flatMap((w) => w.files))];
   const gitIgnoredCount = walked.reduce((n, w) => n + w.gitIgnored, 0);
   const escapingSymlinkCount = walked.reduce((n, w) => n + w.escapingSymlinks, 0);
@@ -111,9 +133,13 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
 
   const findings: Finding[] = [];
   const checks: CheckSummary[] = [];
-  const missingRootNotes = missingRoots.map(
-    (r) => `${r} does not exist; nothing there was scanned.`,
-  );
+  const missingRootNotes = [
+    ...missingRoots.map((r) => `${r} does not exist; nothing there was scanned.`),
+    ...outsideRoots
+      .filter((r) => !missingRoots.includes(r))
+      .map((r) => `${r} resolves outside the project root, so it was NOT scanned.`),
+    ...unscannedRoots.map((r) => `${r} is not a file type ClearToShip reads (or it is ignored), so it was NOT scanned.`),
+  ];
   // A file the walk could not open was checked by nothing. Every scanner used
   // to meet it as a `read()` that returned null and carry on, so a `chmod 000`
   // file counted as scanned and the run was reported clear.
@@ -202,6 +228,13 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
   const osvDirs = new Set(checks.flatMap((c) => (c.label.startsWith('Known vulnerabilities') ? c.covers ?? [] : [])));
   const dirOf = (file: string) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '');
   let filtered = redacted.filter((f) => !(GUARDVIBE_CVE_RULE_IDS.has(f.id) && osvDirs.has(dirOf(f.file ?? ''))));
+  // A rule id no rule has: `--only CTS99` ran nothing, found nothing and exited 0 "clear".
+  const known = new Set([...CTS_RULE_IDS, ...GUARDVIBE_RULES.map((r) => r.id), ...redacted.map((f) => f.id)].map((id) => id.toUpperCase()));
+  const unknownIds = (ids?: string[]) => (ids ?? []).filter((id) => !known.has(id.toUpperCase()));
+  if (unknownIds(options.only).length > 0) {
+    incomplete.push(`--only names ${unknownIds(options.only).join(', ')}, which no rule here has, so nothing was checked for it.`);
+  }
+  if (unknownIds(options.ignore).length > 0) warnings.push(`--ignore names ${unknownIds(options.ignore).join(', ')}, which no rule here has.`);
   if (options.ignore?.length) {
     const ignored = new Set(options.ignore.map((s) => s.toUpperCase()));
     filtered = filtered.filter((f) => !ignored.has(f.id.toUpperCase()));
@@ -210,9 +243,20 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
     const only = new Set(options.only.map((s) => s.toUpperCase()));
     filtered = filtered.filter((f) => only.has(f.id.toUpperCase()));
   }
+  // `--min-severity` hides findings from the report; it does not make them go away. The
+  // counts, and so the verdict and the badge, are the whole run's: `--min-severity critical`
+  // used to report "clear" over a run with highs in it.
+  const counted = filtered;
   if (options.minSeverity) {
     const floor = SEVERITY_ORDER[options.minSeverity];
     filtered = filtered.filter((f) => SEVERITY_ORDER[f.severity] >= floor);
+    const hidden = counted.filter((f) => SEVERITY_ORDER[f.severity] >= SEVERITY_ORDER.high && SEVERITY_ORDER[f.severity] < floor);
+    if (hidden.length > 0) {
+      warnings.push(
+        `${hidden.length} high finding${hidden.length === 1 ? ' is' : 's are'} hidden by --min-severity ${options.minSeverity} ` +
+          'and still count toward the verdict.',
+      );
+    }
   }
 
   // One taxonomy on the way out, and a second label for the findings that are
@@ -301,7 +345,7 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
   }
 
   const counts: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
-  for (const f of filtered) counts[f.severity]++;
+  for (const f of counted) counts[f.severity]++;
 
   return {
     root,

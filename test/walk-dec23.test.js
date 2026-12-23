@@ -62,3 +62,31 @@ test('a build-style name under a router directory is a URL segment, and is read 
   const r = await scan({ root: dir, offline: true, noCommunity: true });
   assert.deepEqual(routes(r), ['app/vendor/[id]/route.ts', 'apps/web/app/out/route.ts', 'src/app/api/build/route.ts']);
 });
+
+test('an ignored symlink does not hide the real directory it points at (item 26)', async () => {
+  const dir = project({
+    'package.json': pkg,
+    '.gitignore': 'linked\n',
+    'zz-real/app/api/x/route.ts': ROUTE,
+  });
+  execFileSync('ln', ['-s', 'zz-real', join(dir, 'linked')]);
+  // `linked` sorts before `zz-real`, so the walk meets the ignored link first.
+  const r = await scan({ root: dir, offline: true, noCommunity: true });
+  assert.deepEqual(routes(r), ['zz-real/app/api/x/route.ts']);
+});
+
+import { Suppressions } from '../dist/utils/suppress.js';
+
+test('only a real comment suppresses, and only a wholly-comment line reaches down (item 27)', () => {
+  const js = (src) => new Suppressions(src, 'a.ts');
+  // `"<!--"` in JavaScript is a string, so `cts-ignore` after it is code.
+  assert.equal(js('const s = "<!--"; cts-ignore; eval(x)').suppressed(1, 'VG001'), false);
+  // A block comment followed by code on the line above does not reach the next line.
+  assert.equal(js('/* cts-ignore */ doSomething();\neval(x)').suppressed(2, 'VG001'), false);
+  // Still honoured: a comment line above, a block comment above, the same line, Markdown.
+  assert.equal(js('// cts-ignore VG001 -- fixture\neval(x)').suppressed(2, 'VG001'), true);
+  assert.equal(js('/* cleartoship-ignore VG001 */\neval(x)').suppressed(2, 'VG001'), true);
+  assert.equal(js('/**\n * cleartoship-ignore VG001 — reason\n */\neval(x)').suppressed(4, 'VG001'), true);
+  assert.equal(js('eval(x) // cts-ignore').suppressed(1, 'VG001'), true);
+  assert.equal(new Suppressions('<!-- cleartoship-ignore VG001 -->\nrm -rf /', 'README.md').suppressed(2, 'VG001'), true);
+});

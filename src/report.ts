@@ -265,14 +265,11 @@ export function renderSarif(scan: FullScan, version: string): string {
             ruleId: f.id,
             level: SARIF_LEVEL[f.severity],
             message: { text: `${f.title}. ${f.detail}` },
-            locations: [
-              {
-                physicalLocation: {
-                  artifactLocation: { uri: f.file ?? '.' },
-                  region: { startLine: Math.max(1, f.line ?? 1) },
-                },
-              },
-            ],
+            // Each segment percent-encoded (a `#` or space made it no URI); no file, no location.
+            ...(f.file ? { locations: [{ physicalLocation: {
+              artifactLocation: { uri: f.file.split('/').map(encodeURIComponent).join('/') },
+              region: { startLine: Math.max(1, f.line ?? 1) },
+            } }] } : {}),
           })),
         },
       ],
