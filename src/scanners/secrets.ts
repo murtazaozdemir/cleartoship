@@ -144,6 +144,33 @@ function isPlaceholder(value: string): boolean {
   return PLACEHOLDER_WEAK.test(value) && shannonEntropy(value) < FILLER_ENTROPY;
 }
 
+const PEM_HEADER = /^-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----/i;
+const PEM_FOOTER = /-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----/i;
+
+/**
+ * Whether a private-key block is a stand-in. `isPlaceholder` cannot judge one:
+ * its run test matches the `-----` of the armour itself, so every PEM block,
+ * real or not, used to be discarded — no private key was ever reported. The
+ * body is what to judge, and not by the run test either: a genuine OpenSSH key
+ * body is full of `AAAAA` (the zero bytes of its length fields).
+ *
+ * `text` starts at the BEGIN line; the body runs to the END line, or 4 KB.
+ */
+export function pemBlockIsPlaceholder(text: string): boolean {
+  const header = PEM_HEADER.exec(text);
+  const rest = text.slice(header ? header[0].length : 0, 4096 + 200);
+  const footer = PEM_FOOTER.exec(rest);
+  const raw = footer ? rest.slice(0, footer.index) : rest.slice(0, 4096);
+  if (PLACEHOLDER_STRONG.test(raw)) return true;
+  // Drop line breaks written as escapes (a key inside a JSON or JS string),
+  // then everything that is not base64: what is left is the key material.
+  const body = raw.replace(/\\[nr]/g, '').replace(/[^A-Za-z0-9+/=]/g, '');
+  // The smallest real key (Ed25519, PKCS#8) is ~64 base64 characters.
+  if (body.length < 64) return true;
+  // Filler throughout (`XXXX…`, `AAAA…`): a real key uses most of the alphabet.
+  return new Set(body).size < 20;
+}
+
 /**
  * Vendored gitleaks rules withheld as noisy in this tool's context, measured
  * across the fixtures and the reference corpus. Each carries its reason.
@@ -431,7 +458,7 @@ export const secretsScanner: Scanner = {
           if (seen.has(key)) continue;
           if (!examine(examined)) break;
           if (pattern.confirm && !pattern.confirm(value)) continue;
-          if (isPlaceholder(value)) continue;
+          if (pattern.id === 'private-key' ? pemBlockIsPlaceholder(source.slice(m.index)) : isPlaceholder(value)) continue;
           if (commented(m.index, line)) continue; // documented example, not a live secret
           if (suppress.suppressed(line, 'CTS030')) continue;
 
@@ -527,7 +554,7 @@ export const secretsScanner: Scanner = {
 
           if (HEX_DIGEST.test(secret)) continue;
           if (rule.entropy !== null && shannonEntropy(secret) < rule.entropy) continue;
-          if (isPlaceholder(secret)) continue;
+          if (rule.id === 'private-key' ? pemBlockIsPlaceholder(secret) : isPlaceholder(secret)) continue;
           if (GITLEAKS_STOPWORDS.some((w) => secret.toLowerCase().includes(w))) continue;
           if (commented(g.index, line)) continue;
           if (suppress.suppressed(line, findingId)) continue;

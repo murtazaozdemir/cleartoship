@@ -1500,9 +1500,17 @@ need a run outside it (or CI) before anything here ships.
   within each area by harm. Fix each with a test that also pins a look-alike that must keep firing.
 
   *Secrets and dependencies*
-  1. ★ FN critical — `REPEATED_RUN` (`secrets.ts` ~139) matches the `-----` armour, so
-     `isPlaceholder` discards every PEM private key, built-in and gitleaks alike (inline key, GCP
-     service-account JSON). No test covers private keys at all.
+  1. ~~★ FN critical — every PEM private key discarded as a placeholder~~ **Fixed 2026-12-23.**
+     `REPEATED_RUN` matched the `-----` armour. Both rules now judge the key *body*
+     (`pemBlockIsPlaceholder`), not by the run test, which a real OpenSSH body (`AAAAA` length
+     fields) would also fail. Fixing it exposed a second, larger gap: **the walker never opened a key
+     file** — `.pem`, `.p8` and `id_rsa`/`id_ed25519` were not in its lists, so a committed
+     `server.pem` was unread even with the rule fixed. Added. `.key` deliberately not: it is also
+     Keynote's binary-zip extension, and every ruleset would read it as text — a content sniff would
+     be the way to add it. `test/private-key.test.js`, keys generated at runtime: inline TS, PKCS#1,
+     `.p8`, extensionless OpenSSH, service-account JSON all report once; `...`, `<your key>`,
+     `XXXX…` bodies and a bare header in a `startsWith` check still don't. A `.pem` fixture could not
+     be exercised in this session (its sandbox refuses `*.pem` writes); same `Set`, same path.
   2. FN critical — online, a vulnerable workspace dependency disappears: guardvibe CVE rules stand
      down run-wide once OSV answers for *any* package (`scan.ts` ~201), resolution dedupes by name
      across manifests (`dependencies.ts` ~706), workspace lock paths `apps/x/node_modules/…` are

@@ -69,6 +69,11 @@ const SCAN_EXTS = new Set([
   // Reachable by the vendored community ruleset, which covers more ecosystems
   // than the AST scanners do.
   '.py', '.go', '.sh', '.bash', '.tf', '.tfvars', '.rb', '.php',
+  // Key files. A committed `server.pem` or App Store Connect `.p8` was never
+  // opened, so the private-key rules could not see the most common way a key
+  // is leaked. `.key` is left out on purpose: it is also Keynote's extension,
+  // a binary zip every ruleset would then read as text.
+  '.pem', '.p8',
 ]);
 
 /** Extensionless files worth reading. */
@@ -78,6 +83,9 @@ const NAMED_FILES = new Set([
   // VG753 — `allow read, write: if true`) could never match, because nothing
   // read a `.rules` file and `languagesFor` never answered `firestore`.
   'firestore.rules', 'storage.rules', 'database.rules.json',
+  // ssh-keygen's default private-key names, committed far more often than any
+  // `.pem`. The `.pub` halves are public and stay unread.
+  'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519',
 ]);
 
 /** Instruction files read by coding agents. No extension, but high signal. */
