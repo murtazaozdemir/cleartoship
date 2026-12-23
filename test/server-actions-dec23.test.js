@@ -153,3 +153,32 @@ test('public-by-design is the endpoint’s own last segment, whole, and never un
     assert.ok(!sev(p).some((s) => s === 'critical' || s === 'high'), `${p}: ${got.join('\n')}`);
   }
 });
+
+// --- item 22: what clears CTS046 (a cron route anyone can trigger) ---------------
+test('CTS046 is cleared by a secret checked against a credential header, not by any header read (item 22)', async () => {
+  const cron = (check) => run({ 'app/api/cron/purge/route.ts': [
+    'export async function GET(req: Request) {', check, '  await db.session.deleteMany({ where: { expired: true } })', "  return Response.json({ ok: true })", '}',
+  ] });
+  const cts046 = (r) => r.findings.filter((f) => f.id === 'CTS046').length;
+  // Not checks: a user-agent read, a bare mention of the secret, a forgeable header.
+  assert.equal(cts046(await cron("  console.log(req.headers.get('user-agent'))")), 1);
+  assert.equal(cts046(await cron("  if (!process.env.CRON_SECRET) throw new Error('unset')")), 1);
+  assert.equal(cts046(await cron("  if (!req.headers.get('x-vercel-cron')) return new Response('no', { status: 401 })")), 1);
+  // Checks: Authorization (both spellings) or the query against the secret.
+  assert.equal(cts046(await cron("  if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return new Response('no', { status: 401 })")), 0);
+  assert.equal(cts046(await cron("  if ((req as any).headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) return new Response('no', { status: 401 })")), 0);
+  assert.equal(cts046(await cron("  if (new URL(req.url).searchParams.get('key') !== process.env.CRON_SECRET) return new Response('no', { status: 401 })")), 0);
+});
+
+// --- item 23: where a route root is, and what beats it ----------------------------
+test('a route under a monorepo app, or in a folder named like tooling or a test, is production (item 23)', async () => {
+  const { pathClass } = await import('../dist/utils/paths.js');
+  for (const p of ['apps/web/app/docs/page.tsx', 'app/tools/page.tsx', 'app/speed-test/page.tsx', 'app/blood-tests/page.tsx', 'packages/site/src/pages/index.tsx']) {
+    assert.equal(pathClass(p), 'production', p);
+  }
+  for (const p of ['app/api/x/route.test.ts', 'app/__tests__/a.ts', 'app/e2e-tests/a.ts', 'apps/web/app/tests_integration/a.ts', 'test/fixtures/x/app/page.tsx', 'examples/app/page.tsx', 'app/x/smoke-test.mjs', 'docs/guide.md']) {
+    assert.equal(pathClass(p), 'non-production', p);
+  }
+  assert.equal(pathClass('scripts/seed.ts'), 'dev-tooling');
+  assert.equal(pathClass('tools/app/page.tsx'), 'dev-tooling');
+});

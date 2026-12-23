@@ -734,7 +734,6 @@ interface ActionInfo {
   /** Line where a whole request body is spread into a write. */
   spreadLine: number | null;
   looseSchemaLine: number | null;
-  readsAuthHeader: boolean;
   /** Reads a credential-carrying header (not just any header). */
   readsCredentialHeader: boolean;
   /** References a server-side secret, e.g. `process.env.CRON_SECRET`. */
@@ -816,7 +815,6 @@ function analyseFunction(
     hasSignatureCheck: false,
     spreadLine: null,
     looseSchemaLine: null,
-    readsAuthHeader: false,
     readsCredentialHeader: false,
     readsSecretEnv: false,
     workCalls: 0,
@@ -1200,7 +1198,8 @@ function analyseFunction(
     },
     MemberExpression(inner: any) {
       const full = calleeName(inner.node);
-      if (full.endsWith('headers.get') || full.endsWith('CRON_SECRET')) info.readsAuthHeader = true;
+      const prop = inner.node.property?.name ?? inner.node.property?.value; // `req.headers.authorization`
+      if (/(^|\.)headers$/.test(calleeName(inner.node.object)) && CREDENTIAL_HEADERS.test(String(prop))) info.readsCredentialHeader = true;
       if (SECRET_ENV.test(full)) info.readsSecretEnv = true;
       // `parsed.isValidSignature` — an SDK hands back the verdict as a property.
       if (STRONG_SIGNATURE_NAME.test(calleeTail(inner.node))) info.verifiesSignature = true;
@@ -2017,7 +2016,8 @@ export const serverActionsScanner: Scanner = {
         // A cron route's GET health check that returns a constant has nothing to
         // trigger, so "callable by anyone" is not a finding about it.
         const doesWork = info.workCalls > 0 || HTTP_MUTATION_METHODS.has(httpMethod ?? '');
-        if (isCron && doesWork && !info.readsAuthHeader && !info.hasAuth && !secretAuth) {
+        // A secret checked against a credential header or the query; not any header read (item 22).
+        if (isCron && doesWork && !info.hasAuth && !(info.readsSecretEnv && (info.readsCredentialHeader || info.readsRequestInput))) {
           push({
             id: 'CTS046',
             severity: 'high',

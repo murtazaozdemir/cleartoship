@@ -54,6 +54,41 @@ const NON_PRODUCTION_WEAK = /(^|\/)(?:examples?|docs?|demo|samples?|stories)\//i
 const ROUTE_ROOT = /^(?:src\/)?(?:app|pages)\//i;
 
 /**
+ * The same root one or two folders down, as a monorepo lays it out: `apps/web/app/`,
+ * `web/src/pages/`. Anchoring at `^` read those as ordinary folders, so `apps/web/app/docs/`
+ * was demoted as documentation (self-audit item 23). The folders above must not be ones
+ * that mean "not shipped" (`examples/app/` is an example), which the strong check and this
+ * lookahead keep out.
+ */
+const NESTED_ROUTE_ROOT =
+  /^(?:(?!(?:examples?|docs?|demo|samples?|stories|scripts?|tools?|tooling|seeds?|benchmarks?|codegen|templates?)\/)[^/]+\/){1,2}(?:src\/)?(?:app|pages)\//i;
+
+/**
+ * Under a route root, a folder means tests only by its bare name or with an affix that names
+ * a kind of test (`e2e-tests/`, `tests_integration/`): `speed-test/` and `blood-tests/` are routes.
+ */
+const KIND = '(?:e2e|unit|integration|int|component|functional|acceptance|regression|visual|snapshot|smoke)';
+const BARE_TEST_DIR = new RegExp(
+  `^(?:tests?|specs?|e2e|fixtures?|mocks?|__tests__|__mocks__|__fixtures__|cypress|playwright|testdata|${KIND}[-_](?:tests?|specs?)|(?:tests?|specs?)[-_]${KIND})$`, 'i');
+const TEST_FILE = /\.(test|spec|stories|fixture)\.[a-z]+$|_test\.go$|^(?:test_[^/]*\.py|conftest\.py)$/i;
+
+/**
+ * A file under a route root is served, whatever a folder on the way is called: `app/tools/`
+ * is the page at `/tools`, not build tooling, and `app/speed-test/` a page, not a test
+ * folder. Only a test *file*, or a folder named exactly like a test folder, is not.
+ * Null when the path is not under a route root.
+ */
+function routeClass(relPath: string): PathClass | null {
+  const root = ROUTE_ROOT.exec(relPath) ?? NESTED_ROUTE_ROOT.exec(relPath);
+  if (!root) return null;
+  if (NON_PRODUCTION_STRONG.test(root[0])) return 'non-production'; // a fixture app
+  const parts = relPath.slice(root[0].length).split('/');
+  const file = parts.pop()!;
+  if (TEST_FILE.test(file) || (HARNESS_SUFFIX.test(file) && !AB_TEST_FEATURE.test(file))) return 'non-production';
+  return parts.some((d) => BARE_TEST_DIR.test(d)) ? 'non-production' : 'production';
+}
+
+/**
  * Build and maintenance tooling. It runs on a developer's machine or in CI,
  * with credentials its author already holds, and never answers a request from
  * the internet — so nothing here is reachable by an attacker who is not already
@@ -96,6 +131,8 @@ const HARNESS_SUFFIX = /(^|\/)[^/]*[-_]test\.(?:[cm]?jsx?|[cm]?tsx?|py)$/i;
 const AB_TEST_FEATURE = /(^|\/)(?:ab|a[-_]b|split|multivariate)[-_]test\.[^/]+$/i;
 
 export function pathClass(relPath: string): PathClass {
+  const route = routeClass(relPath);
+  if (route) return route;
   if (NON_PRODUCTION_STRONG.test(relPath)) return 'non-production';
   if (HARNESS_SUFFIX.test(relPath) && !AB_TEST_FEATURE.test(relPath)) return 'non-production';
   // A weak marker inside a route root is a route segment, not a hint about

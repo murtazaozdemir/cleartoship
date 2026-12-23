@@ -1539,6 +1539,10 @@ actions a tool cannot take back. The Python gap (34) is now stated, not closed.
 Dependencies (5–7): optional and peer dependencies are runtime; the upgrade advice is the fix
 for the installed line (it said "upgrade next 14.1.0 to 13.5.9", or gave a git SHA); a Postgres
 password containing the word "secret" is no longer taken for a placeholder.
+Auth and paths (22–23): a cron route is no longer cleared by reading any header, and a route in
+a monorepo app or in a folder named like tooling or a test keeps its severity. The first cut
+counted only bare test-folder names under a route root, which an existing test caught
+(`app/e2e-tests/` is tests); affixes naming a kind of test count again.
 Locally the same 9 sandbox-only `.env` failures throughout.
 
 ## Open
@@ -1662,9 +1666,16 @@ Locally the same 9 sandbox-only `.env` failures throughout.
       defers to its folder), never under `admin`/`internal`/`staff`, and a hyphen part from
       `NOT_INTAKE` (`-as`, `-export`, `-delete` …) disqualifies it; `contact-us` still passes.
       Corpus: 46 local apps, 56 CTS001 before and after, no finding added or lost.
-  22. FN — CTS046 is cleared by any `headers.get(…)` (e.g. `user-agent`) or a bare `CRON_SECRET` mention.
-  23. Wrong severity — `paths.ts`: `ROUTE_ROOT` anchored at `^` (monorepo `apps/web/app/` demoted),
-      `DEV_TOOLING` beats route roots, affixed `*-test` beats them (`app/speed-test/`).
+  22. ~~FN — CTS046 is cleared by any `headers.get(…)` (e.g. `user-agent`) or a bare `CRON_SECRET`
+      mention~~ **Fixed 2026-12-23**: it is cleared by a secret env read together with a credential
+      header (`headers.get('authorization')` or `req.headers.authorization`) or the query string.
+      `x-vercel-cron` is forgeable and does not clear it.
+  23. ~~Wrong severity — `ROUTE_ROOT` anchored at `^`, `DEV_TOOLING` beats route roots, affixed
+      `*-test` beats them~~ **Fixed 2026-12-23**: a route root one or two folders down
+      (`apps/web/app/`) counts unless a folder above it means "not shipped"; under a route root only
+      a test file, a bare test folder or one affixed with a kind of test (`e2e-tests/`) is
+      non-production, so `app/tools/`, `app/speed-test/` and `app/blood-tests/` are routes.
+      Corpus for 22–23: 71 projects, no medium-or-higher change.
 
   *Scan core and outputs*
   24. ~~★ FN — scanning a subdirectory of a repo loses the tracked-file protection~~ **Fixed
