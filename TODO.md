@@ -1503,7 +1503,12 @@ and public-by-design judged on the endpoint's own last segment so `admin/leads` 
 `users/[id]/login-as` are no longer waved through (21). Every fix has a look-alike that must stay
 clean, and each new test was run against the unfixed build first and failed there. For 20 and 21 the
 old and new builds were also run over 46 local apps: 56 CTS001 findings in both, none added or lost.
-CI green on every push; locally the same 9 sandbox-only `.env` failures.
+CI green on every push but one: 45b3b44 shipped a `noUncheckedIndexedAccess` error that the
+local build printed and I had silenced (`npm run build >/dev/null`); tsc still emitted, so the
+tests passed. Fixed in 1d832d5; the build's exit status is now checked before each commit. Then
+the walk (24, 25): a scan rooted below `.git` finds the repository's index again, and `vendor`,
+`build`, `out` … under a router directory are read as the URL segments they are.
+Locally the same 9 sandbox-only `.env` failures throughout.
 
 ## Open
 
@@ -1596,11 +1601,15 @@ CI green on every push; locally the same 9 sandbox-only `.env` failures.
       `DEV_TOOLING` beats route roots, affixed `*-test` beats them (`app/speed-test/`).
 
   *Scan core and outputs*
-  24. ★ FN — scanning a subdirectory of a repo (`-C web`, the Action's `working-directory`) loses the
-      tracked-file protection: `findRepository` stops at the project root (`files.ts` ~189), so a
-      committed `.gitignore` hides committed code again.
-  25. ★ FN — `SKIP_DIRS` names (`vendor`, `build`, `out`, `target`, `coverage`, `dist`) are skipped at
-      any depth, so `app/vendor/…` routes are never read, reported as a PASS (`files.ts` ~385).
+  24. ~~★ FN — scanning a subdirectory of a repo loses the tracked-file protection~~ **Fixed
+      2026-12-23**: `findRepository` climbs to the first `.git` as git does, past the project root;
+      only the index is read up there. `test/walk-dec23.test.js`, with an untracked ignored file
+      beside the committed one that must stay unread.
+  25. ~~★ FN — `SKIP_DIRS` names skipped at any depth, so `app/vendor/…` routes are never read~~
+      **Fixed 2026-12-23** (`isRouteSegment`, `paths.ts`): those six names are read when an `app`,
+      `pages` or `routes` directory sits above them; top-level `dist/`, `build/…/app/` and
+      `node_modules` anywhere are still skipped. Corpus, items 24–25: 46 local apps, no medium-or-
+      higher finding added or lost.
   26. FN — an ignored symlink to a real directory marks the target visited before the ignore decision,
       so the real directory is skipped (`files.ts` ~389).
   27. FN — `"<!--"` earlier on a code line makes `cts-ignore` (a valid JS expression) a suppression

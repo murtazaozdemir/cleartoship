@@ -7,6 +7,7 @@ import {
   Gitignore, extendedAt, repositoryExcludes, readGitIndex, isTracked, readBounded, decodeText,
 } from './gitignore.js';
 import type { IndexLookup, TrackedPaths } from './gitignore.js';
+import { isRouteSegment } from './paths.js';
 
 /**
  * Directories that hold no first-party source: dependency trees, build output,
@@ -175,18 +176,16 @@ interface RepoContext {
 }
 
 /**
- * Finds the repository a walk starting at `start` belongs to, looking no higher
- * than `ceiling` (the project root): `cleartoship app` walks `app/`, but the
- * repository it is tracked by sits one level up.
+ * The repository a walk from `start` belongs to, found as git does: upward to the
+ * first `.git`, past the project root. `-C web` (the Action's `working-directory`)
+ * roots a scan below `.git`, and stopping there lost the tracked-file rule, so a
+ * committed `web/.gitignore` hid committed code. Only the index is read up there.
  */
-function findRepository(start: string, ceiling: string): { dir: string; lookup: IndexLookup } | null {
+function findRepository(start: string): { dir: string; lookup: IndexLookup } | null {
   let dir = resolve(start);
-  const top = resolve(ceiling);
-  const inside = dir === top || dir.startsWith(top.endsWith(sep) ? top : top + sep);
   for (;;) {
     const lookup = readGitIndex(dir);
     if (lookup.kind !== 'none') return { dir, lookup };
-    if (!inside || dir === top) return null;
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
@@ -215,7 +214,7 @@ export function walk(
   let respect = options.respectGitignore !== false;
   let repo: RepoContext | null = null;
   if (respect) {
-    const located = findRepository(root, options.projectRoot ?? root);
+    const located = findRepository(root);
     if (located?.lookup.kind === 'ok') {
       repo = { root: located.dir, tracked: located.lookup.tracked };
     } else if (located?.lookup.kind === 'error') {
@@ -269,6 +268,7 @@ export function walk(
   const skippedDirs = new Set<string>();
 
   visited.add(rootReal);
+  const projectTop = resolve(options.projectRoot ?? root);
   const insideRoot = (real: string): boolean =>
     real === rootReal || real.startsWith(rootReal.endsWith('/') ? rootReal : rootReal + '/');
 
@@ -382,7 +382,7 @@ export function walk(
       }
 
       if (st.isDirectory()) {
-        if (SKIP_DIRS.has(entry) || isVirtualenv(full)) {
+        if ((SKIP_DIRS.has(entry) && !isRouteSegment(entry, full, projectTop)) || isVirtualenv(full)) {
           skippedDirs.add(entry);
           continue;
         }

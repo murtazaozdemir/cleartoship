@@ -1,5 +1,6 @@
 import { SEVERITY_ORDER } from '../types.js';
 import type { Severity } from '../types.js';
+import { dirname, relative, sep } from 'node:path';
 
 /**
  * Where a file sits decides how much a finding in it matters. A dependency CVE
@@ -153,4 +154,17 @@ export function adjustForPath(
     default:
       return { severity, note: '' };
   }
+}
+
+/**
+ * `build`, `out`, `vendor`… under a router directory is a URL segment, not output:
+ * `app/vendor/[id]/route.ts` is `/vendor/:id`, and skipping it by name reported a PASS
+ * on routes nobody read. Only these six names; `node_modules` or `.next` is never a
+ * route.
+ */
+const SEGMENT_NAMES = new Set(['dist', 'build', 'out', 'coverage', 'vendor', 'target']);
+export function isRouteSegment(entry: string, full: string, top: string): boolean {
+  if (!SEGMENT_NAMES.has(entry)) return false;
+  const parents = relative(top, dirname(full)).split(sep);
+  return !parents.includes('..') && parents.some((p) => p === 'app' || p === 'pages' || p === 'routes');
 }
