@@ -14,6 +14,15 @@
  * finding inside that span with it.
  */
 export const PATTERN_FIXES: Record<string, RegExp> = {
+  // Upstream's `%`, `.format` and `, req.` branches open on either quote and close on
+  // either: `['"][^'"]*['"]\s*%`. So `query("… WHERE name LIKE '%x%'")` opened on the
+  // `"`, closed on the SQL's own `'`, and read the `%` of the LIKE pattern as Python's
+  // `%` operator — a critical on a constant query (self-audit 2026-12-23, item 35).
+  // Matched delimiters, as the `+` branch already had; nothing else changed. A real
+  // `"… = %s" % uid` still matches, its inner single quotes inside the double-quoted string.
+  VG010:
+    /(?:query|execute|raw|sql|all|run|get|exec|prepare|literal|QueryRow|QueryContext)\s*\(\s*(?:`[^`]*\$\{|(?:"[^"]*"|'[^']*')\s*\+\s*|f"[^"]*\{|f'[^']*\{|(?:"[^"]*"|'[^']*')\s*%\s*|(?:"[^"]*"|'[^']*')\s*\.format\s*\(|(?:"[^"]*"|'[^']*')\s*,\s*(?:req\.|request\.|params\.|body\.|args))|(?:=|return)\s*(?:`\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*\b(?:FROM|INTO|SET|WHERE|VALUES)\b[^`]*\$\{|['"]\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^\n]*?\b(?:FROM|INTO|SET|WHERE|VALUES)\b[^\n]*?['"]\s*\+\s*\w)/gi,
+
   // Upstream's lookahead accepts two flags as satisfying this rule,
   // `--expect-provenance` and `--ignore-scripts`, and the first does not
   // exist: `npm config get expect-provenance` is `undefined`, it is absent

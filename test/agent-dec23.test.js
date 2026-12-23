@@ -47,3 +47,26 @@ test('a gate the code itself calls still stands the rule down', async () => {
   assert.equal(await cts083(tool('reason: z.string()', 'async ({ id }) => { await requireHumanApproval(id); await db.user.delete({ where: { id } }) }')), 0);
   assert.equal(await cts083(tool('reason: z.string()', "async ({ id }) => { const ok = await confirmWithOperator('delete ' + id); if (!ok) return; await db.user.delete({ where: { id } }) }")), 0);
 });
+
+// --- item 35, the reproduced pattern bug: LIKE '%…%' in a constant query --------
+async function vg010(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'cts-vg010-dec23-'));
+  for (const [p, c] of Object.entries({ 'package.json': JSON.stringify({ dependencies: { pg: '8.11.0' } }), ...files })) {
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    writeFileSync(join(dir, p), c);
+  }
+  const r = await scan({ root: dir, offline: true });
+  return r.findings.filter((f) => f.id === 'VG010').map((f) => `${f.file}:${f.line}`);
+}
+
+test('VG010: a LIKE pattern in a constant query is not Python % formatting (item 35)', async () => {
+  const got = await vg010({
+    'lib/const.ts': `export const q = (db) => db.query("SELECT id FROM posts WHERE title LIKE '%launch%'")\n`,
+    'app/const.py': `def q(cur):\n    cur.execute("SELECT id FROM posts WHERE title LIKE '%launch%'")\n`,
+    // Still injection: real % formatting, and .format, with matched quotes.
+    'app/fmt.py': `def q(cur, uid):\n    cur.execute("SELECT * FROM users WHERE id = '%s'" % uid)\n`,
+    'app/fmt2.py': `def q(cur, name):\n    cur.execute("SELECT * FROM users WHERE name LIKE '%{}%'".format(name))\n`,
+    'lib/concat.ts': `export const q = (db, id) => db.query("SELECT * FROM users WHERE id = '" + id + "'")\n`,
+  });
+  assert.deepEqual(got.sort(), ['app/fmt.py:2', 'app/fmt2.py:2', 'lib/concat.ts:1']);
+});

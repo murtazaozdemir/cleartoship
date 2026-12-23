@@ -1524,6 +1524,9 @@ function, balanced arguments, schema-wide grants), ALTER FUNCTION and invoker re
 function attributes read with the body blanked, a view ledger judged after the replay, and table
 renames. The corpus check on 12 is what caught that one migration kept in three copies would
 report its grant three times; repeated grants now merge.
+Agent rules: CTS083 no longer takes a `confirm` field of the tool's own input schema, or an
+`Authorization` header, for a person approving (31); and VG010's mismatched-quote `%` branch is
+fixed (the reproduced part of 35; the Python precision work remains, to be measured first).
 Locally the same 9 sandbox-only `.env` failures throughout.
 
 ## Open
@@ -1680,7 +1683,10 @@ Locally the same 9 sandbox-only `.env` failures throughout.
   35. ★ VG010 — the 72-of-104 critical false positives are overwhelmingly Python: every guard credit
       (params argument, `?`/`%s` placeholder, `'?'` builder) is backtick-only. Plus a pattern bug —
       the `%` branch opens on `"` and closes on the SQL `'`, so `LIKE '%…%'` with no interpolation is a
-      critical. Proposed, additive: bound the statement to the call's own arguments (the 400-char
+      critical. **That pattern bug is fixed (2026-12-23, `PATTERN_FIXES.VG010`: matched delimiters
+      in the `%`, `.format` and `, req.` branches; `"… = '%s'" % uid` still fires). Corpus: 71
+      projects, no change — none here has that shape, so the 72 false positives are the rest of
+      this item.** Proposed, additive: bound the statement to the call's own arguments (the 400-char
       window also causes FNs — the next line's `$1` credits this line's concatenation); never credit a
       value-position hole; Python parity; credit same-file literal constants; matched delimiters in
       `PATTERN_FIXES.VG010`; boundaries + real SQL structure for weak verbs. Full shape table in the
