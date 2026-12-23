@@ -49,7 +49,7 @@ function isNamed(seg: string, names: RegExp): boolean {
   if (parts.some((p) => NOT_INTAKE.test(p))) return false;
   // Two-word names (`sign-in`, `forgot-password`) are tried as a pair as well.
   for (let i = 0; i < parts.length; i++) {
-    if (names.test(parts[i]) || (i + 1 < parts.length && names.test(parts[i] + '-' + parts[i + 1]))) return true;
+    if (names.test(parts[i]!) || (i + 1 < parts.length && names.test(parts[i]! + '-' + parts[i + 1]))) return true;
   }
   return false;
 }
