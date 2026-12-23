@@ -1666,8 +1666,12 @@ Locally the same 9 sandbox-only `.env` failures throughout.
   30. SARIF URIs not percent-encoded (`#`, `%`, spaces); file-less findings get `uri: "."`.
 
   *Agent rules and VG010*
-  31. ★ FN — CTS083 accepts any identifier in the tool as an approval gate, including a `confirm`
-      field of the model-filled schema and an `Authorization` header (`agent-logic.ts` ~172, ~454).
+  31. ~~★ FN — CTS083 accepts any identifier in the tool as an approval gate, including a `confirm`
+      field of the model-filled schema and an `Authorization` header~~ **Fixed 2026-12-23**
+      (`agent-gate.ts`, moved out of `agent-logic.ts`): the tool's input schema and `headers` are not
+      read for a gate, and neither are the execute function's parameters or reads off them
+      (`args.confirm`) — the model fills those in. A gate the code calls (`requireHumanApproval`,
+      `confirmWithOperator`) still stands the rule down. Corpus: 71 projects, no change.
   32. FP critical — CTS084 calls `spawn('x', [modelOutput])` shell injection; reuse `shellIsInvolved`.
   33. FN — CTS084 loses taint through `JSON.parse(…)`; ordinary DB drivers (`pool.query`,
       `DB.prepare`) aren't SQL sinks; `promisify(exec)`, `require('child_process')` aliases, bare

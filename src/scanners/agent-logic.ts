@@ -3,6 +3,7 @@ import {
   adjustForPath, parseSource, calleeName, calleeTail,
   traverse, Suppressions, emptyResult, OWASP_LLM,
 } from '../internal.js';
+import { hasApprovalGate } from './agent-gate.js';
 import type { Finding, ProjectContext, ScanResult, Scanner, Severity } from '../internal.js';
 
 /**
@@ -157,20 +158,6 @@ const IRREVERSIBLE: [{ test(name: string): boolean }, string][] = [
     'sends email',
   ],
 ];
-
-/**
- * Anything that puts a person between the model's decision and the effect —
- * a confirmation step, a permission check, a dry run. Its presence is taken as
- * the gate; judging whether the gate is *correct* is not something a static
- * read can do, and claiming otherwise would be the kind of coverage theatre
- * this project avoids.
- *
- * Matched against identifiers and property keys only, never string values. A
- * tool whose `description` says "review this before approving" has written
- * prose, not a gate, and must not be able to talk the rule out of firing.
- */
-const APPROVAL_GATE =
-  /(confirm|approv|consent|agree|acknowledg|human|operator|reviewer|dry[_-]?run|checkpermission|haspermission|require(admin|user|owner|human)|assertowner|authoriz|authoris|verifyowner|pending)/i;
 
 /** Sinks where a model's answer stops being text and starts being behaviour. */
 const OUTPUT_SINKS: [RegExp, string, Severity][] = [
@@ -448,39 +435,6 @@ function irreversibleAction(body: any): { name: string; kind: string; line: numb
   };
   walk(body, 0);
   return hit;
-}
-
-/** Is there anything here that puts a person in front of the effect? */
-function hasApprovalGate(scope: any): boolean {
-  let found = false;
-  const seen = new Set<any>();
-  const walk = (n: any, depth: number): void => {
-    if (found || !n || typeof n !== 'object' || depth > 20 || seen.has(n)) return;
-    seen.add(n);
-    if (Array.isArray(n)) {
-      for (const child of n) walk(child, depth + 1);
-      return;
-    }
-    if (typeof n.type !== 'string') return;
-    if (n.type === 'Identifier' && APPROVAL_GATE.test(n.name)) {
-      found = true;
-      return;
-    }
-    if ((n.type === 'ObjectProperty' || n.type === 'ObjectMethod') && n.key) {
-      const key = n.key.name ?? n.key.value;
-      if (typeof key === 'string' && APPROVAL_GATE.test(key)) {
-        found = true;
-        return;
-      }
-    }
-    for (const key of Object.keys(n)) {
-      if (key === 'loc' || key === 'start' || key === 'end' || key === 'range' || key === 'extra') continue;
-      if (key === 'leadingComments' || key === 'trailingComments' || key === 'comments') continue;
-      walk((n as any)[key], depth + 1);
-    }
-  };
-  walk(scope, 0);
-  return found;
 }
 
 export const agentLogicScanner: Scanner = {
