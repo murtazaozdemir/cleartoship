@@ -16,6 +16,7 @@ import {
 } from './report.js';
 import { SEVERITY_ORDER } from './types.js';
 import type { Severity } from './types.js';
+import { runMcpServer } from './mcp.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The standalone bundle is a single file with no sibling manifest to read, so
@@ -105,7 +106,15 @@ program
   .option('--no-banner', 'suppress the ASCII header')
   .option('--quiet', 'only print findings, no passed checks')
   .option('--verbose', 'extra diagnostic output')
+  .option('--mcp', 'run as a Model Context Protocol server on stdio (for Claude Code, Cursor, ...)')
   .action(async (paths: string[], opts) => {
+    if (opts.mcp) {
+      // The server takes every option per call, so a path or flag given here
+      // would be silently ignored. Refuse instead.
+      if (paths.length) throw new Error('--mcp takes no paths; the client passes one to each scan.');
+      await runMcpServer({ version });
+      return;
+    }
     const machineReadable = Boolean(
       opts.json || opts.sarif || opts.fixPrompt || opts.badge || opts.markdown,
     );

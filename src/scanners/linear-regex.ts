@@ -23,8 +23,6 @@
  * `test/redos-overrides.test.js`.
  * ------------------------------------------------------------------------- */
 
-import { commentStyleFor } from '../utils/spans.js';
-
 class UnsupportedPattern extends Error {}
 
 type ReNode =

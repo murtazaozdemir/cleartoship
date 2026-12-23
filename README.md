@@ -349,6 +349,7 @@ Every flag:
 | `--quiet` | off | Terminal report lists findings only, not the checks that passed. |
 | `--verbose` | off | Extra diagnostic output. |
 | `-v, --version` | — | Print the version. |
+| `--mcp` | off | Run as an MCP server on stdio instead of scanning; see [MCP server](#mcp-server). |
 
 Suppress a single finding inline:
 
@@ -360,6 +361,37 @@ export async function reconcileBilling() { … }
 `// cts-ignore` on its own suppresses every rule at that location. The directive
 may sit at the top of a multi-line comment block, so a real justification has
 room to be written out.
+
+## MCP server
+
+`node cleartoship.mjs --mcp` runs the scanner as a [Model Context Protocol](https://modelcontextprotocol.io)
+server on stdio, so the coding agent that wrote the app can check it and read
+the result as data instead of parsing a terminal report. It is the same file as
+the CLI, with no extra dependencies: the protocol is handled in
+[`src/mcp.ts`](src/mcp.ts), deliberately without an SDK.
+
+```bash
+# Claude Code
+claude mcp add cleartoship -- node /absolute/path/to/cleartoship.mjs --mcp
+```
+
+```json
+// Claude Desktop, Cursor and other clients: the server entry in their MCP config
+{ "mcpServers": { "cleartoship": { "command": "node", "args": ["/absolute/path/to/cleartoship.mjs", "--mcp"] } } }
+```
+
+| Tool / prompt | What it does |
+| --- | --- |
+| `scan` | Scans an **absolute** project path (a relative one is refused rather than resolved against wherever the client started the server). Takes the CLI's options as arguments — `paths`, `only`, `ignore`, `min_severity`, `offline`, `community`, `include_gitignored` — plus `format` (`json`, `markdown`, `sarif`, `fix_prompt`) and `max_findings` (default 200, most severe first; the counts always cover everything). The JSON is the `--json` report, plus the verdict spelled out and a `coverage` block saying what was not read. |
+| `triage_guide` | The method for deciding what findings mean before acting on them: verify each by reading the code, sort into real / false positive / by design, fix without suppressing, report false positives with a minimal reproduction. |
+| `triage` (prompt) | Scan a path and triage every finding at medium or above using that method, stopping for review before changing code. |
+
+The server never changes the project it scans; the only thing it writes is the
+registry lookup cache in `~/.cache/cleartoship` (or `$CLEARTOSHIP_CACHE`), as the CLI does. It
+sends nothing on its own: a scan contacts the npm and PyPI registries and OSV
+only when a `scan` call asks for it, and not at all with `offline: true`. An
+incomplete run is never reported as clear, and credentials in findings are
+masked, exactly as in the CLI.
 
 ## Continuous integration
 

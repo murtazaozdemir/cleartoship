@@ -1204,8 +1204,8 @@ lost the specific "reachable by signed-out callers (guest-only by design)" title
 heuristic. Where both hold, the code picks the wording, so that guard is gone.
 
 **What this does NOT do, stated plainly: it does not close the reported sub-item.** A/B on the two
-local Next.js apps shows **zero change** — `aistoreaudit`'s 5 `CTS001` findings were already `low`
-on both builds, `AppVitrine` has none — and the reason is that **no app under `/Users/Shared` uses
+local Next.js apps shows **zero change** — app A's 5 `CTS001` findings were already `low`
+on both builds, app B has none — and the reason is that **no app in the local corpus uses
 Server Actions at all**, outside this repo's own fixtures. So there was nothing here for the fix to
 act on, which makes the zero delta expected rather than reassuring, and means the evidence for this
 fix is a reproducible synthetic case in a real framework idiom and *not* a measured improvement on
@@ -1465,7 +1465,130 @@ and bluntest calibration layer, deciding whether a rule is consulted at all rath
 matches, survives or scores. `community.ts` **653 → 501**, so it began the day at 2,973 and ends at
 501 across three splits, each verified output-identical.
 
+**2026-12-23 — an MCP server, and a full self-audit that found the scanner reporting `clear` on
+real holes in every area it covers.** `cleartoship --mcp` (`src/mcp.ts`, `src/mcp-triage.ts`) serves
+the scanner over stdio JSON-RPC with no SDK — the protocol is four request methods, and a sixth
+runtime dependency in a security tool whose standalone build has zero is supply-chain surface for
+nothing. Tools: `scan` (an absolute path only — a relative one would resolve against wherever the
+client launched the server, which the caller cannot see — with the CLI's options, `format` and a
+`max_findings` cap that never touches the counts) and `triage_guide`, plus a `triage` prompt: the
+read-the-code-behind-each-finding method this file has been practising since 0.8.0, written for a
+model meeting it cold in someone else's repository. It works from the single-file bundle too
+(`node cleartoship.mjs --mcp`, still 0 dependencies). `test/mcp.test.js`, 10 cases, all green,
+including that stdout carries nothing but protocol and that a bad argument is a tool error rather
+than a scan of somewhere else. Writing the server's own wording caught two things I would have
+shipped wrong: `offline` does **not** make a run incomplete (the registry checks are listed as
+skipped in `checks`, which the MCP payload now returns), and `clear` allows medium findings.
+
+The audit ran five independent reviewers over the five areas, each required to reproduce every
+claim against the built CLI on a fixture and to check this file and `test/` first. **44 reproduced
+defects, none previously recorded**; I re-ran the most severe in each area myself and every one
+reproduced. The headline is not precision but recall — the failure this project names as the worst
+one, "reporting clean on code it never read", turned up in all five: an inline PEM private key
+(`clear`), `ALTER POLICY … USING (true)` granting anon writes (`clear`), a route that re-exports its
+handler (`clear`, with the auth check *passed*), a committed file hidden by a `.gitignore` once the
+scan is rooted one directory below `.git` (`clear`), and online OSV lookups that hide a vulnerable
+workspace dependency `--offline` reports. The list is under `## Open`. Also closed: the one real
+bugdetect finding (an unused import in `linear-regex.ts`). Local test run: 278/287 + 10 new; the 9
+failures are the session sandbox refusing to write or read `.env*` fixture files, not code — they
+need a run outside it (or CI) before anything here ships.
+
 ## Open
+
+- **Self-audit 2026-12-23: 44 reproduced defects.** Every item was reproduced on a fixture with the
+  built CLI; ★ = re-reproduced independently. FN = reported clean, FP = reported wrongly. Ordered
+  within each area by harm. Fix each with a test that also pins a look-alike that must keep firing.
+
+  *Secrets and dependencies*
+  1. ★ FN critical — `REPEATED_RUN` (`secrets.ts` ~139) matches the `-----` armour, so
+     `isPlaceholder` discards every PEM private key, built-in and gitleaks alike (inline key, GCP
+     service-account JSON). No test covers private keys at all.
+  2. FN critical — online, a vulnerable workspace dependency disappears: guardvibe CVE rules stand
+     down run-wide once OSV answers for *any* package (`scan.ts` ~201), resolution dedupes by name
+     across manifests (`dependencies.ts` ~706), workspace lock paths `apps/x/node_modules/…` are
+     skipped (~539). `--offline` reports it. Ranges like `14.x` / `^1` with no lockfile are never
+     queried and nothing says so.
+  3. FN — `pyproject.toml` dependencies are never CVE-checked (range always `''`, ~112); no
+     poetry/uv/Pipfile lock is read.
+  4. FP critical — a pip VCS line `git+https://…` is read as package `git` → CTS020 "hallucinated".
+  5. Wrong severity — `optionalDependencies` / `peerDependencies` are treated as dev (`low`, "does
+     not ship"); a nested dev copy wins the dedupe over the root's runtime copy.
+  6. Wrong advice — `firstFixed` (`osv.ts` ~125) takes the advisory's first `fixed` event: "upgrade
+     next 14.1.0 to 13.5.9", a git SHA as `fixedIn`. `--fix-prompt` hands this to an editor.
+  7. FN — a Postgres URL whose password contains `secret`/`password` is dropped
+     (`DEFAULT_DB_PASSWORD` first alternative unanchored, ~105).
+  8. Wrong version — first-wins lockfile resolution lets a nested transitive copy stand in for the
+     direct dependency.
+
+  *RLS / SQL*
+  9. ★ FN critical — `ALTER POLICY` is not modelled (`rls.ts` ~659): a policy widened to anon
+     `using (true)` is judged on its original text.
+  10. ★ FN all — splitter desyncs swallow the rest of the file: `E'…\'…'` escapes and nested
+      `/* /* */ */` comments (`sql.ts` ~67–96); the run reports "no CREATE TABLE statements found".
+  11. ★ FN/FP — migrations replay in plain lexical order (`rls.ts` ~529): `10_x.sql` before `2_x.sql`.
+  12. FN high — CTS052: `REVOKE` ignores its `FROM` list; arity cut at the first `)` (`varchar(255)`,
+      `default now()`); only the first function in a grant is read; `ALL FUNCTIONS IN SCHEMA` skipped.
+  13. FP/FN — `ALTER TABLE … RENAME TO` / `SET SCHEMA` not modelled.
+  14. FP — CTS015/CTS052: `ALTER FUNCTION … SET search_path` and a later `security invoker`
+      replacement don't clear the old definer state; `set search_path` inside the body counts as pinned (FN).
+  15. FP — CTS016 judges a view at creation, never after the replay (`alter view … set`, drop,
+      replace); bare `with (security_invoker)` not accepted.
+  16. FP critical — `DROP POLICY` matches unquoted names case-sensitively.
+  17. Smaller: only schema `public` checked (exposed schemas in `config.toml` ignored); CTS017
+      substring test skips a table named `sequence_*` / `*function*`; `IF EXISTS ONLY` order.
+
+  *Server Actions / routes*
+  18. ★ FN critical — a route that re-exports or assigns an imported handler (`export { POST } from`,
+      `export const POST = imported`, `= wrapper(imported)`) is not analysed and the check reads "no
+      Route Handlers found", passed (`server-actions.ts` ~2105, ~2160). Must at least be `incomplete`.
+  19. ★ FN critical — action writes are recognised from a short verb list (`MUTATION_CALLS` ~114):
+      `findByIdAndDelete/Update`, `$executeRaw`, firestore `.doc().set()`, `deleteDoc`, knex `.del()`
+      read as no write; actions have no method-only fallback the way routes do.
+  20. FN critical — `const auth = getAuth(); auth.deleteUser(uid)` credits the admin accessor as
+      authentication (~1074); only the chained form is tested.
+  21. FN critical→low — public-by-design names match any segment and hyphen parts:
+      `admin/leads/[id]` DELETE, `users/[id]/login-as` (`public-by-design.ts` ~34).
+  22. FN — CTS046 is cleared by any `headers.get(…)` (e.g. `user-agent`) or a bare `CRON_SECRET` mention.
+  23. Wrong severity — `paths.ts`: `ROUTE_ROOT` anchored at `^` (monorepo `apps/web/app/` demoted),
+      `DEV_TOOLING` beats route roots, affixed `*-test` beats them (`app/speed-test/`).
+
+  *Scan core and outputs*
+  24. ★ FN — scanning a subdirectory of a repo (`-C web`, the Action's `working-directory`) loses the
+      tracked-file protection: `findRepository` stops at the project root (`files.ts` ~189), so a
+      committed `.gitignore` hides committed code again.
+  25. ★ FN — `SKIP_DIRS` names (`vendor`, `build`, `out`, `target`, `coverage`, `dist`) are skipped at
+      any depth, so `app/vendor/…` routes are never read, reported as a PASS (`files.ts` ~385).
+  26. FN — an ignored symlink to a real directory marks the target visited before the ignore decision,
+      so the real directory is skipped (`files.ts` ~389).
+  27. FN — `"<!--"` earlier on a code line makes `cts-ignore` (a valid JS expression) a suppression
+      (`suppress.ts` ~80); `/* cts-ignore */ code;` suppresses the next line (~73).
+  28. Containment — an explicit `paths` entry that is a symlink out of the root is followed and its
+      snippets reported (in the Action, into a PR comment).
+  29. Vacuous clear — `--only` with an unknown id, `--min-severity critical` hiding highs from the
+      verdict/badge, an explicit path to an unscannable file: all exit 0 "clear".
+  30. SARIF URIs not percent-encoded (`#`, `%`, spaces); file-less findings get `uri: "."`.
+
+  *Agent rules and VG010*
+  31. ★ FN — CTS083 accepts any identifier in the tool as an approval gate, including a `confirm`
+      field of the model-filled schema and an `Authorization` header (`agent-logic.ts` ~172, ~454).
+  32. FP critical — CTS084 calls `spawn('x', [modelOutput])` shell injection; reuse `shellIsInvolved`.
+  33. FN — CTS084 loses taint through `JSON.parse(…)`; ordinary DB drivers (`pool.query`,
+      `DB.prepare`) aren't SQL sinks; `promisify(exec)`, `require('child_process')` aliases, bare
+      `Function(…)` missed; non-email senders (SMS, chat, `fetch` DELETE) not side effects.
+  34. FN — agent rules don't run on Python at all (`applies` is JS/TS only); not documented.
+  35. ★ VG010 — the 72-of-104 critical false positives are overwhelmingly Python: every guard credit
+      (params argument, `?`/`%s` placeholder, `'?'` builder) is backtick-only. Plus a pattern bug —
+      the `%` branch opens on `"` and closes on the SQL `'`, so `LIKE '%…%'` with no interpolation is a
+      critical. Proposed, additive: bound the statement to the call's own arguments (the 400-char
+      window also causes FNs — the next line's `$1` credits this line's concatenation); never credit a
+      value-position hole; Python parity; credit same-file literal constants; matched delimiters in
+      `PATTERN_FIXES.VG010`; boundaries + real SQL structure for weak verbs. Full shape table in the
+      audit transcript; reproduce before building, per the rows-first rule.
+  36–44. Lower: GraphQL/redis/URL strings tripping VG010 weak keywords; `ORDER BY ${sort}` credited
+      by a bind elsewhere; f-string/`.format`/`"""` FN variants; duplicate OSV advisory counting;
+      `preprepare`/`postprepare` hooks; two maskers giving different masks (no leak — six raw secrets
+      grepped across all five output formats, zero hits); network failure correctly reported
+      incomplete (verified, not a defect).
 
 - **New rule candidate: row-level authorization on a database that has no RLS.** Surfaced by the
   `CTS010` dialect fix above (2026-11-13). Once a SQLite/D1 schema is correctly excluded from the
@@ -1982,3 +2105,26 @@ Each line is a machine-made change or a recorded decision, not a task.
 - 2026-11-09 — oxlint safe-fix applied by bugdetect to 1 file(s): src/report.ts. 2 finding(s) were open in them (eslint(no-control-regex), eslint(no-useless-escape)); which closed is settled by the next audit run. Not verified against this app's tests.
 - 2026-11-09 — oxlint safe-fix applied by bugdetect to 1 file(s): src/scanners/community.ts. 3 finding(s) were open in them (eslint(no-unused-expressions), eslint(no-useless-escape), unicorn(no-new-array)); which closed is settled by the next audit run. Not verified against this app's tests.
 - 2026-11-09 — shellcheck safe-fix applied by bugdetect to 1 file(s): scripts/check-version-pins.sh. 2 finding(s) were open in them (SC2086, SC2116); which closed is settled by the next audit run. Not verified against this app's tests.
+
+## Audit findings — bugdetect
+
+Open findings this app's own audit judged REAL and left standing, written
+here by `bugdetect` (the auditor at /Users/Shared/bugdetector) because
+Rule 25 makes this file the home of this app's findings. **This section is
+yours from now on** — tick, reword, split or delete freely; a re-run only
+ever appends findings this file does not already name, matching on the fid
+in each line's comment, and never edits a line it wrote. The judgement is
+truncated; `/Users/Shared/bugdetector/bugdetect brief cleartoship` has it in full.
+
+Not a complete bill of health: ten rules need the code read and no probe
+attempts them.
+
+- [x] **low** `oxlint` — `eslint(no-unused-vars):src/scanners/linear-regex.ts` — eslint(no-unused-vars) Identifier 'commentStyleFor' is imported but never used. <!-- bugdetect:fid cleartoship/oxlint/eslint(no-unused-vars):src/scanners/linear-regex.ts -->
+      - judged 2026-11-16: Real, and the only real scanner/linter finding in this report. `import { commentStyleFor } from '../utils/spans.js'` at line 26 is this file's sole import and the name occurs nowhere else in its 1,383 lines -- a leftover from the 4c820cb sp…
+- [ ] **low** `size` — `over-500-lines:src/scanners/community.ts` — src/scanners/community.ts is 501 lines — over the 500-line smoke alarm. <!-- bugdetect:fid cleartoship/size/over-500-lines:src/scanners/community.ts -->
+      - judged 2026-11-16: Split off from the waived rows because this one is not accepted. src/scanners/community.ts is 501 lines -- one over -- and that number is the tail of a deliberate reduction from 2,973 across five extractions on 2026-11-13 that stopped one l…
+
+- [ ] **low** `gitstate` — `dirty-worktree` — 1 uncommitted change(s) in the working tree. <!-- bugdetect:fid cleartoship/gitstate/dirty-worktree -->
+      - judged 2026-11-26: Real: TODO.md is modified, +18/-0, a content change rather than the mode-only case the probe distinguishes. The change is bugdetect's own write-back -- the `## Audit findings — bugdetect` section it appends with one `<!-- bugdetect:fid ...…
+- [ ] **info** `auditfiles` — `audit-brief-describes-an-older-commit:AUDIT-BRIEF.md` — AUDIT-BRIEF.md here was measured with this repo at 5444be7; it is now at 4122950. A session reading it is judging code that has moved, which is the friction `measured_at` was added for — the brief asks the reader to run `git rev-parse --sho… <!-- bugdetect:fid cleartoship/auditfiles/audit-brief-describes-an-older-commit:AUDIT-BRIEF.md -->
+      - judged 2026-11-26: Accurate, and the file is staler than the row says: AUDIT-BRIEF.md on disk is stamped `Measured: 2026-11-09, with this repo at commit 5444be7` (its header still lists 21 open findings and 10 over-500-lines rows, which is the pre-split shape…
