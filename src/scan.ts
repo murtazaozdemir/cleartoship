@@ -196,12 +196,12 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
   const redacted = redactFindings(findings, sourceLine);
 
   // OSV.dev is authoritative and current; the vendored CVE-version regexes are
-  // neither. If OSV answered for this project, stand them down rather than
-  // report the same advisory twice from two sources of differing freshness.
-  const osvAnswered = checks.some((c) => c.label.startsWith('Known vulnerabilities'));
-  let filtered = osvAnswered
-    ? redacted.filter((f) => !GUARDVIBE_CVE_RULE_IDS.has(f.id))
-    : redacted;
+  // neither. Where OSV answered for a manifest, they stand down there rather than
+  // report one advisory twice. Only there: standing them down run-wide once OSV
+  // answered for anything hid a workspace's vulnerable pin that --offline reported.
+  const osvDirs = new Set(checks.flatMap((c) => (c.label.startsWith('Known vulnerabilities') ? c.covers ?? [] : [])));
+  const dirOf = (file: string) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '');
+  let filtered = redacted.filter((f) => !(GUARDVIBE_CVE_RULE_IDS.has(f.id) && osvDirs.has(dirOf(f.file ?? ''))));
   if (options.ignore?.length) {
     const ignored = new Set(options.ignore.map((s) => s.toUpperCase()));
     filtered = filtered.filter((f) => !ignored.has(f.id.toUpperCase()));

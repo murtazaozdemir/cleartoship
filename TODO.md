@@ -1508,6 +1508,14 @@ local build printed and I had silenced (`npm run build >/dev/null`); tsc still e
 tests passed. Fixed in 1d832d5; the build's exit status is now checked before each commit. Then
 the walk (24, 25): a scan rooted below `.git` finds the repository's index again, and `vendor`,
 `build`, `out` … under a router directory are read as the URL segments they are.
+Then which version OSV is asked about (2, 8): it was resolved by package name from the root
+lockfile only, first entry wins, and deduped by name across manifests, so a workspace's own
+vulnerable pin was never queried and a transitive copy could stand in for the direct one; and the
+vendored CVE rules stood down run-wide once OSV answered for anything, so `--offline` reported
+what the online run hid. An online corpus run was not possible from the session sandbox (Node's
+`fetch` does not use its proxy, so every lookup failed and the comparison came back vacuously
+"unchanged" — caught by checking that OSV had answered at all). The comparison was redone with
+the network stubbed in-process, recording every query instead.
 Locally the same 9 sandbox-only `.env` failures throughout.
 
 ## Open
@@ -1530,22 +1538,28 @@ Locally the same 9 sandbox-only `.env` failures throughout.
      be exercised in this session (its sandbox refuses `*.pem` writes); same `Set`, same path.
      The check lives in the new `secret-values.ts`: the first commit of this fix pushed `secrets.ts`
      and `files.ts` past their size ceilings, caught by `check-file-sizes.sh` only on the next run.
-  2. FN critical — online, a vulnerable workspace dependency disappears: guardvibe CVE rules stand
-     down run-wide once OSV answers for *any* package (`scan.ts` ~201), resolution dedupes by name
-     across manifests (`dependencies.ts` ~706), workspace lock paths `apps/x/node_modules/…` are
-     skipped (~539). `--offline` reports it. Ranges like `14.x` / `^1` with no lockfile are never
-     queried and nothing says so.
+  2. ~~FN critical — online, a vulnerable workspace dependency disappears~~ **Fixed 2026-12-23**
+     (`dep-versions.ts`): each manifest resolves through its nearest lockfile and its own
+     `node_modules` upward, as Node does; OSV gets one query per name@version, not per name; the
+     vendored CVE rules stand down only in directories OSV answered for (`CheckSummary.covers`);
+     `14.x` / `^1` floor to `14.0.0` / `1.0.0`, and what still has no version is counted in the
+     check's note. Not done: pnpm's per-importer versions (still name-keyed, first seen).
   3. FN — `pyproject.toml` dependencies are never CVE-checked (range always `''`, ~112); no
      poetry/uv/Pipfile lock is read.
   4. FP critical — a pip VCS line `git+https://…` is read as package `git` → CTS020 "hallucinated".
   5. Wrong severity — `optionalDependencies` / `peerDependencies` are treated as dev (`low`, "does
-     not ship"); a nested dev copy wins the dedupe over the root's runtime copy.
+     not ship"). (The dedupe half is fixed with 2: for one name@version, a runtime declaration is
+     the one reported.)
   6. Wrong advice — `firstFixed` (`osv.ts` ~125) takes the advisory's first `fixed` event: "upgrade
      next 14.1.0 to 13.5.9", a git SHA as `fixedIn`. `--fix-prompt` hands this to an editor.
   7. FN — a Postgres URL whose password contains `secret`/`password` is dropped
      (`DEFAULT_DB_PASSWORD` first alternative unanchored, ~105).
-  8. Wrong version — first-wins lockfile resolution lets a nested transitive copy stand in for the
-     direct dependency.
+  8. ~~Wrong version — a nested transitive copy stands in for the direct dependency~~ **Fixed
+     2026-12-23** with 2: npm paths are looked up exactly, and yarn entries on the declared spec.
+     Corpus (network stubbed, every name@version sent to OSV recorded): 13 of 46 apps change,
+     614→627 queries. Spot-checked three against the apps' lockfiles; each was the old code
+     reading a transitive copy (`node_modules/x/node_modules/zod` 3.22.3 for a direct 4.3.6) or
+     the root lockfile for a subproject that has its own.
 
   *RLS / SQL*
   9. ~~★ FN critical — `ALTER POLICY` not modelled~~ **Fixed 2026-12-23** (`rls-policies.ts`

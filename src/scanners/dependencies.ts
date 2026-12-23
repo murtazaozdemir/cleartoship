@@ -3,6 +3,7 @@ import { read, rel, isProse, lineAt, safeRead } from '../utils/files.js';
 import { Registry, pool } from '../utils/registry.js';
 import { queryOsv, severityForVulnerability } from '../utils/osv.js';
 import type { OsvQuery } from '../utils/osv.js';
+import { versionResolver, rootLockVersions } from './dep-versions.js';
 import { POPULAR_NPM, POPULAR_PYPI, nearestPopular } from '../data/popular.js';
 import { emptyResult } from '../types.js';
 import type { Finding, ScanResult, Scanner } from '../types.js';
@@ -362,9 +363,6 @@ function collectInstallScriptFindings(source: string, relPath: string): Finding[
   return findings;
 }
 
-/** Lockfiles are routinely megabytes; anything past this is not one. */
-const LOCKFILE_MAX_BYTES = 64_000_000;
-
 /** A package this repository defines, and where. */
 interface LocalPackage {
   name: string;
@@ -504,106 +502,6 @@ function satisfies(version: string, range: string): boolean {
         return cmp(here, floor) === 0;
     }
   });
-}
-
-/**
- * Resolves the version actually installed for each declared dependency.
- *
- * A manifest only carries a range, and OSV needs an exact version. Lockfiles
- * are the truth, so they are read directly (bypassing the walker's size cap,
- * since a lockfile is routinely megabytes). Where no lockfile exists, the
- * range's floor is used: `^14.2.3` resolves to `14.2.3`, which is the oldest
- * version the range permits and therefore the one worth checking.
- *
- * Keyed by ecosystem as well as name: `npm` and PyPI both publish a `click`, and
- * a shared key handed the Python package the JavaScript one's lockfile version
- * to query OSV with.
- */
-function resolveVersions(root: string, declared: Declared[]): Map<string, string> {
-  const resolved = new Map<string, string>();
-  const setNpm = (name: string, version: string) => {
-    const key = `npm:${name}`;
-    if (!resolved.has(key)) resolved.set(key, version);
-  };
-
-  // Contained like every other read: a `pnpm-lock.yaml` symlinked to a file
-  // outside the repository used to be read, and the versions in it quoted in
-  // the report. The cap is generous because real lockfiles are megabytes.
-  const readIfPresent = (name: string): string | null => safeRead(root, name, LOCKFILE_MAX_BYTES);
-
-  const npmLock = readIfPresent('package-lock.json');
-  if (npmLock) {
-    try {
-      const doc = JSON.parse(npmLock);
-      for (const [path, entry] of Object.entries<any>(doc.packages ?? {})) {
-        if (!path.startsWith('node_modules/')) continue;
-        const name = path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length);
-        if (entry?.version) setNpm(name, String(entry.version));
-      }
-      for (const [name, entry] of Object.entries<any>(doc.dependencies ?? {})) {
-        if (entry?.version) setNpm(name, String(entry.version));
-      }
-    } catch {
-      /* a malformed lockfile just means we fall back to the range floor */
-    }
-  }
-
-  const pnpmLock = readIfPresent('pnpm-lock.yaml');
-  if (pnpmLock) {
-    // Entries look like `/next@14.2.3:` (v6/v9) or `/next/14.2.3:` (v5). YAML
-    // quotes a key that starts with `@`, so every scoped entry in a v9 lockfile
-    // is written `'@babel/core@7.24.0':` — the quote has to be stepped over or
-    // no scoped package ever resolves and OSV is asked about the range floor
-    // instead of the version actually installed.
-    const re = /^\s{2}['"]?\/?((?:@[^/\s'"]+\/)?[^/@\s'"]+)[@/](\d+\.\d+\.\d+[^\s:('"]*)/gm;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(pnpmLock)) !== null) {
-      setNpm(m[1]!, m[2]!);
-    }
-  }
-
-  const yarnLock = readIfPresent('yarn.lock');
-  if (yarnLock) {
-    // Parsed line by line rather than with a regex: matching an entry header
-    // and its indented `version` line in one pattern needs a nested quantifier,
-    // which backtracks catastrophically on a crafted lockfile — and a lockfile
-    // is exactly the attacker-influenced input this tool reads in CI.
-    let pendingNames: string[] = [];
-    for (const rawLine of yarnLock.split('\n')) {
-      if (rawLine.length === 0 || rawLine.startsWith('#')) continue;
-
-      if (!/^\s/.test(rawLine)) {
-        // Entry header: `"next@npm:^14.2.3", next@^14.0.0:`
-        pendingNames = rawLine
-          .replace(/:\s*$/, '')
-          .split(',')
-          .map((part) => part.trim().replace(/^"|"$/g, ''))
-          .map((spec) => {
-            const at = spec.lastIndexOf('@');
-            return at > 0 ? spec.slice(0, at) : spec;
-          })
-          .filter(Boolean);
-        continue;
-      }
-
-      const version = /^\s+version:?\s+"?([^"\s]+)"?\s*$/.exec(rawLine)?.[1];
-      if (version && pendingNames.length > 0) {
-        for (const name of pendingNames) {
-          setNpm(name, version);
-        }
-        pendingNames = [];
-      }
-    }
-  }
-
-  // Fall back to the floor of each declared range.
-  for (const d of declared) {
-    const key = `${d.ecosystem}:${d.name}`;
-    if (resolved.has(key)) continue;
-    const floor = /(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?)/.exec(d.range)?.[1];
-    if (floor) resolved.set(key, floor);
-  }
-  return resolved;
 }
 
 export const dependencyScanner: Scanner = {
@@ -928,21 +826,35 @@ export const dependencyScanner: Scanner = {
     // Known vulnerabilities, from OSV.dev rather than hand-maintained version
     // patterns. Only packages that exist and resolve to a concrete version can
     // be queried.
-    const versions = resolveVersions(ctx.root, declared);
-    const osvQueries: OsvQuery[] = [];
-    const osvSubjects: Declared[] = [];
-    list.forEach((d, i) => {
-      if (!facts[i]!.exists || facts[i]!.error) return;
-      if (d.fromProse) return; // a mention in prose is not an installed version
-      const version = versions.get(`${d.ecosystem}:${d.name}`);
-      if (!version) return;
-      osvQueries.push({
-        name: d.name,
-        version,
-        ecosystem: d.ecosystem === 'npm' ? 'npm' : 'PyPI',
-      });
-      osvSubjects.push(d);
-    });
+    // Every manifest entry, not one per name: a workspace that pins its own older
+    // `next` is a second installed version, and deduping by name before this point
+    // queried only the first manifest's. One query per name@version; where the same
+    // version is declared twice, the runtime declaration is the one reported.
+    const versionOf = versionResolver(ctx.root);
+    const factOf = new Map(list.map((d, i) => [`${d.ecosystem}:${d.name}`, facts[i]!]));
+    const subjects = new Map<string, { d: Declared; version: string }>();
+    let unversioned = 0;
+    for (const d of checkable) {
+      const f = factOf.get(`${d.ecosystem}:${d.name}`);
+      if (!f?.exists || f.error || d.fromProse) continue; // prose is not an installed version
+      const version = versionOf(d);
+      if (!version) {
+        unversioned++;
+        continue;
+      }
+      const key = `${d.ecosystem}:${d.name}@${version}`;
+      const seen = subjects.get(key);
+      if (!seen || (seen.d.dev && !d.dev)) subjects.set(key, { d, version });
+    }
+    const osvSubjects = [...subjects.values()].map((s) => s.d);
+    const osvQueries: OsvQuery[] = [...subjects.values()].map(({ d, version }) => ({
+      name: d.name,
+      version,
+      ecosystem: d.ecosystem === 'npm' ? 'npm' : 'PyPI',
+    }));
+    if (unversioned > 0) {
+      skipNotes.push(`${unversioned} with no installed version or range floor to check for known vulnerabilities`);
+    }
 
     let osvChecked = 0;
     if (osvQueries.length > 0) {
@@ -1016,7 +928,7 @@ export const dependencyScanner: Scanner = {
             package: d.name,
             version: q.version,
             production: shipsToProd,
-            resolvedFrom: versions.has(`${d.ecosystem}:${d.name}`) ? 'lockfile-or-range' : 'range',
+            resolvedFrom: 'lockfile-or-range',
             advisories: vulns.map((v) => ({
               id: v.id,
               aliases: v.aliases,
@@ -1035,6 +947,8 @@ export const dependencyScanner: Scanner = {
         const devOnly = cts024.length - shipping;
         result.checks.push({
           label: `Known vulnerabilities (${osvChecked} resolved versions checked against OSV.dev)`,
+          // The manifests OSV answered for; the vendored CVE rules stand down there only.
+          covers: [...new Set(osvSubjects.map((d) => (d.file.includes('/') ? d.file.slice(0, d.file.lastIndexOf('/')) : '')))],
           // Only shipping vulnerabilities fail the check; dev/build ones are noted.
           passed: shipping === 0,
           note:
@@ -1068,7 +982,7 @@ export const dependencyScanner: Scanner = {
 export const collectProseForTest = collectFromProse;
 
 /** Exposed for tests: resolve installed versions from lockfiles. */
-export const resolveVersionsForTest = resolveVersions;
+export const resolveVersionsForTest = (root: string, _declared: unknown[]) => rootLockVersions(root);
 
 /** Exposed for tests: harvest package names from a pyproject.toml. */
 export const collectPyprojectForTest = collectFromPyproject;

@@ -36,6 +36,8 @@ export interface CheckSummary {
   label: string;
   passed: boolean;
   note?: string;
+  /** Directories (relative to the root) whose manifests this check covered. */
+  covers?: string[];
 }
 
 export interface ScanResult {
