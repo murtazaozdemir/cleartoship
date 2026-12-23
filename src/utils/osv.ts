@@ -122,18 +122,65 @@ function ratingOf(vuln: any): string | null {
   return typeof raw === 'string' && raw ? raw.toUpperCase() : null;
 }
 
-function firstFixed(vuln: any): string | null {
+/**
+ * Orders two versions well enough to place one in an OSV range: the numeric release first
+ * (`14.1.0` vs `13.5.9`), then a pre-release (`-rc.1`, `rc1`, `a1`, `.dev0`) below the
+ * release and a `.post1` above it. Null when either does not start with a number.
+ */
+export function compareVersions(a: string, b: string): number | null {
+  const parse = (v: string) => {
+    // cleartoship-ignore VG153 — each repetition opens with a literal `.` that `\d` cannot
+    // consume, so the match is linear; the input is a version string from a lockfile.
+    const m = /^v?(\d+(?:\.\d+)*)(.*)$/i.exec(v.trim());
+    if (!m) return null;
+    const rest = m[2]!.toLowerCase();
+    const rank = rest === '' || rest.startsWith('+') ? 0 : /^[.-]?post/.test(rest) ? 1 : -1;
+    return { nums: m[1]!.split('.').map(Number), rank, rest };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < Math.max(x.nums.length, y.nums.length); i++) {
+    const d = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
+    if (d !== 0) return Math.sign(d);
+  }
+  if (x.rank !== y.rank) return Math.sign(x.rank - y.rank);
+  return x.rest === y.rest ? 0 : x.rest < y.rest ? -1 : 1;
+}
+
+/**
+ * The fixed version that applies to *this* version: the `fixed` closing the range it falls
+ * in. Taking the record's first `fixed` event said "upgrade next 14.1.0 to 13.5.9" (the
+ * 13.x line's fix) and offered a git SHA from a GIT range; `--fix-prompt` hands that to an
+ * editor. GIT ranges and other packages in the record are skipped. When the version can't
+ * be placed, the lowest fix above it; when there is none, null rather than a wrong one.
+ */
+function firstFixed(vuln: any, q?: OsvQuery): string | null {
+  const fixes: string[] = [];
   for (const affected of vuln?.affected ?? []) {
+    const pkg = affected?.package;
+    if (q && pkg?.name && String(pkg.name).toLowerCase() !== q.name.toLowerCase()) continue;
     for (const range of affected?.ranges ?? []) {
+      if (range?.type === 'GIT') continue;
+      let introduced: string | null = null;
       for (const event of range?.events ?? []) {
-        if (event?.fixed) return String(event.fixed);
+        if (event?.introduced !== undefined) introduced = String(event.introduced);
+        if (event?.fixed === undefined) continue;
+        const fixed = String(event.fixed);
+        if (!q) return fixed;
+        fixes.push(fixed);
+        const lo = introduced === null || introduced === '0' ? -1 : compareVersions(q.version, introduced);
+        const hi = compareVersions(q.version, fixed);
+        if (lo !== null && hi !== null && lo >= 0 && hi < 0) return fixed;
       }
     }
   }
-  return null;
+  const above = fixes.filter((f) => (compareVersions(f, q?.version ?? '') ?? -1) > 0);
+  above.sort((a, b) => compareVersions(a, b) ?? 0);
+  return above[0] ?? null;
 }
 
-function normalise(vuln: any): OsvVulnerability {
+function normalise(vuln: any, q?: OsvQuery): OsvVulnerability {
   return {
     id: String(vuln?.id ?? 'unknown'),
     summary: String(vuln?.summary ?? vuln?.details ?? 'No summary published.').split('\n')[0]!,
@@ -141,7 +188,7 @@ function normalise(vuln: any): OsvVulnerability {
     aliases: Array.isArray(vuln?.aliases) ? vuln.aliases.map(String) : [],
     cvss: highestCvss(vuln),
     rating: ratingOf(vuln),
-    fixedIn: firstFixed(vuln),
+    fixedIn: firstFixed(vuln, q),
   };
 }
 
@@ -222,7 +269,7 @@ export async function queryOsv(
           detailFailed = true;
           return;
         }
-        results[i] = detail.vulns.map(normalise);
+        results[i] = detail.vulns.map((v: any) => normalise(v, q));
       } catch {
         detailFailed = true;
       }

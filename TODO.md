@@ -1536,6 +1536,9 @@ Agent rules (32–34): argv `spawn`/`execFile` no longer read as a shell, while 
 run still counts; model taint survives `JSON.parse`; database drivers, `child_process` aliases,
 `promisify(exec)` and bare `Function()` are sinks; texts, chat posts and remote DELETEs are
 actions a tool cannot take back. The Python gap (34) is now stated, not closed.
+Dependencies (5–7): optional and peer dependencies are runtime; the upgrade advice is the fix
+for the installed line (it said "upgrade next 14.1.0 to 13.5.9", or gave a git SHA); a Postgres
+password containing the word "secret" is no longer taken for a placeholder.
 Locally the same 9 sandbox-only `.env` failures throughout.
 
 ## Open
@@ -1574,13 +1577,19 @@ Locally the same 9 sandbox-only `.env` failures throughout.
      almost all Python projects that had sent none; the 3 dropped are a spaCy model declared
      `en_core_web_sm @ https://…whl`, which PyPI does not host — online it was a CTS020 critical
      in three apps.
-  5. Wrong severity — `optionalDependencies` / `peerDependencies` are treated as dev (`low`, "does
-     not ship"). (The dedupe half is fixed with 2: for one name@version, a runtime declaration is
-     the one reported.)
-  6. Wrong advice — `firstFixed` (`osv.ts` ~125) takes the advisory's first `fixed` event: "upgrade
-     next 14.1.0 to 13.5.9", a git SHA as `fixedIn`. `--fix-prompt` hands this to an editor.
-  7. FN — a Postgres URL whose password contains `secret`/`password` is dropped
-     (`DEFAULT_DB_PASSWORD` first alternative unanchored, ~105).
+  5. ~~Wrong severity — `optionalDependencies` / `peerDependencies` are treated as dev (`low`, "does
+     not ship")~~ **Fixed 2026-12-23**: both are installed with the app (npm 7+ installs peers), so
+     both are runtime. (The dedupe half was fixed with 2.)
+  6. ~~Wrong advice — `firstFixed` takes the advisory's first `fixed` event: "upgrade next 14.1.0 to
+     13.5.9", a git SHA as `fixedIn`~~ **Fixed 2026-12-23**: the fix is the `fixed` closing the range
+     the installed version falls in; GIT ranges and other packages in the record are skipped; when
+     the version can't be placed, the lowest fix above it, and otherwise none rather than a wrong one.
+  7. ~~FN — a Postgres URL whose password contains `secret`/`password` is dropped~~ **Fixed
+     2026-12-23** (`secret-placeholders.ts`): a password is a placeholder only when it is made
+     wholly of tutorial words plus up to four digits (`[YOUR-PASSWORD]`, `mysecretpassword`,
+     `password123`); `Prod-Secret-9fK2…` is a leak again.
+     Corpus (offline, so it covers 7 only): 71 projects, no medium-or-higher change. 5 and 6 act
+     on online OSV results, which the sandbox cannot reach; they rest on the stubbed tests.
   8. ~~Wrong version — a nested transitive copy stands in for the direct dependency~~ **Fixed
      2026-12-23** with 2: npm paths are looked up exactly, and yarn entries on the declared spec.
      Corpus (network stubbed, every name@version sent to OSV recorded): 13 of 46 apps change,

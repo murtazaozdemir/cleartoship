@@ -162,3 +162,47 @@ test('an upper bound or an exclusion is not a floor', () => {
   assert.equal(rangeFloor('==2'), '2.0.0');
   assert.equal(rangeFloor('~=1.4.2'), '1.4.2');
 });
+
+// --- items 5-7 ------------------------------------------------------------------
+test('optional and peer dependencies ship, so their advisories are not "dev only" (item 5)', async () => {
+  for (const field of ['optionalDependencies', 'peerDependencies']) {
+    const root = project({ 'package.json': { name: 'a', [field]: { next: '13.0.0' } } });
+    const { r } = await online(root);
+    const hit = r.findings.find((f) => f.meta?.package === 'next' || /next/.test(f.title));
+    assert.ok(hit, `${field}: ${r.findings.map((f) => f.id + ' ' + f.title).join('; ')}`);
+    assert.notEqual(hit.severity, 'low', `${field} reported as ${hit.severity}`);
+  }
+});
+
+test('the fix version is the one closing this version\'s range, never a git SHA (item 6)', async () => {
+  const { queryOsv } = await import('../dist/utils/osv.js');
+  const real = globalThis.fetch;
+  const record = {
+    id: 'GHSA-x', summary: 's',
+    affected: [
+      { package: { name: 'next', ecosystem: 'npm' }, ranges: [
+        { type: 'GIT', events: [{ introduced: '0' }, { fixed: 'a1b2c3d4e5' }] },
+        { type: 'SEMVER', events: [{ introduced: '13.0.0' }, { fixed: '13.5.9' }, { introduced: '14.0.0' }, { fixed: '14.2.25' }] },
+      ] },
+      { package: { name: 'other', ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '99.0.0' }] }] },
+    ],
+  };
+  globalThis.fetch = async (url) => new Response(JSON.stringify(String(url).endsWith('querybatch') ? { results: [{ vulns: [{ id: 'GHSA-x' }] }] } : { vulns: [record] }), { status: 200 });
+  try {
+    const fixed = async (version) => (await queryOsv([{ name: 'next', version, ecosystem: 'npm' }])).results[0][0].fixedIn;
+    assert.equal(await fixed('14.1.0'), '14.2.25');
+    assert.equal(await fixed('13.4.0'), '13.5.9');
+    assert.equal(await fixed('14.2.25-canary.3'), '14.2.25');
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('a Postgres password that only contains "secret" or "password" is still a leak (item 7)', async () => {
+  const { isPlaceholderDbPassword: placeholder } = await import('../dist/scanners/secret-placeholders.js');
+  for (const p of ['[YOUR-PASSWORD]', 'mysecretpassword', 'password123', 'change_me', 'postgres', '<password>']) assert.ok(placeholder(p), p);
+  for (const p of ['Prod-Secret-9fK2xq', 'xPasswordy81', 's3cretpassword']) assert.ok(!placeholder(p), p);
+  const root = project({ 'lib/db.ts': "export const url = 'postgres://app:Prod-Secret-9fK2xqW7@db.acmecorp-prod.net:5432/app'\n" });
+  const r = await scan({ root, offline: true, noCommunity: true });
+  assert.ok(r.findings.some((f) => /postgres|database/i.test(f.title)), r.findings.map((f) => f.id + ' ' + f.title).join('; '));
+});

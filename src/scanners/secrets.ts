@@ -14,6 +14,7 @@ import {
 } from '../vendor/gitleaks/rules.js';
 import { matcherFor } from './community.js';
 import { PLACEHOLDER_STRONG, pemBlockIsPlaceholder } from './secret-values.js';
+import { isPlaceholderDbPassword } from './secret-placeholders.js';
 
 interface Pattern {
   id: string;
@@ -76,7 +77,7 @@ const PATTERNS: Pattern[] = [
     severity: 'critical',
     confirm: (value) => {
       const url = parsePostgresUrl(value);
-      return url === null || !DEFAULT_DB_PASSWORD.test(url.password);
+      return url === null || !isPlaceholderDbPassword(url.password);
     },
   },
 ];
@@ -101,10 +102,6 @@ function parsePostgresUrl(value: string): { password: string; host: string } | n
   }
   return { password, host: m[2]!.toLowerCase() };
 }
-
-/** Passwords that ship in tutorials and compose files. A live database never uses them. */
-const DEFAULT_DB_PASSWORD =
-  /(password|passwd|changeme|change_me|example|placeholder|dummy|secret)|^(postgres|root|admin|user|pass|dev|test|supabase|1234+5*6*)$/i;
 
 /** A loopback address or a bare service name (`db`, `postgres`): a development database. */
 function isLocalDbHost(host: string): boolean {

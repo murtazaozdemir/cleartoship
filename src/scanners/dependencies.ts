@@ -42,8 +42,8 @@ function collectFromPackageJson(source: string, relPath: string): Declared[] {
   for (const [field, dev] of [
     ['dependencies', false],
     ['devDependencies', true],
-    ['optionalDependencies', true],
-    ['peerDependencies', true],
+    ['optionalDependencies', false], // installed with the app, as peers are (npm 7+)
+    ['peerDependencies', false],
   ] as const) {
     const block = pkg?.[field];
     if (!block || typeof block !== 'object') continue;
