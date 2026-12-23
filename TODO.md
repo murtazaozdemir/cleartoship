@@ -1511,6 +1511,8 @@ need a run outside it (or CI) before anything here ships.
      `.p8`, extensionless OpenSSH, service-account JSON all report once; `...`, `<your key>`,
      `XXXX…` bodies and a bare header in a `startsWith` check still don't. A `.pem` fixture could not
      be exercised in this session (its sandbox refuses `*.pem` writes); same `Set`, same path.
+     The check lives in the new `secret-values.ts`: the first commit of this fix pushed `secrets.ts`
+     and `files.ts` past their size ceilings, caught by `check-file-sizes.sh` only on the next run.
   2. FN critical — online, a vulnerable workspace dependency disappears: guardvibe CVE rules stand
      down run-wide once OSV answers for *any* package (`scan.ts` ~201), resolution dedupes by name
      across manifests (`dependencies.ts` ~706), workspace lock paths `apps/x/node_modules/…` are
@@ -1529,11 +1531,15 @@ need a run outside it (or CI) before anything here ships.
      direct dependency.
 
   *RLS / SQL*
-  9. ★ FN critical — `ALTER POLICY` is not modelled (`rls.ts` ~659): a policy widened to anon
-     `using (true)` is judged on its original text.
-  10. ★ FN all — splitter desyncs swallow the rest of the file: `E'…\'…'` escapes and nested
-      `/* /* */ */` comments (`sql.ts` ~67–96); the run reports "no CREATE TABLE statements found".
-  11. ★ FN/FP — migrations replay in plain lexical order (`rls.ts` ~529): `10_x.sql` before `2_x.sql`.
+  9. ~~★ FN critical — `ALTER POLICY` not modelled~~ **Fixed 2026-12-23** (`rls-policies.ts`
+     `applyAlterPolicy`): replaces only the clauses the statement carries (`TO`, `USING`,
+     `WITH CHECK`), `RENAME TO` renames, and the finding moves to the ALTER that shaped it.
+  10. ~~★ FN all — splitter desyncs on `E'…\'…'` and nested `/* /* */ */`~~ **Fixed 2026-12-23**
+      in `splitStatements`, and nesting in `lexSpans` for SQL. Found on the way: `blankSqlComments`
+      read span ends as exclusive when they are inclusive, so it always left each comment's last
+      character behind — harmless for the dialect test it feeds, now fixed.
+  11. ~~★ FN/FP — migrations replayed in lexical order~~ **Fixed 2026-12-23**: `migrationOrder`
+      compares digit runs as numbers; zero-padded and timestamped names sort as before.
   12. FN high — CTS052: `REVOKE` ignores its `FROM` list; arity cut at the first `)` (`varchar(255)`,
       `default now()`); only the first function in a grant is read; `ALL FUNCTIONS IN SCHEMA` skipped.
   13. FP/FN — `ALTER TABLE … RENAME TO` / `SET SCHEMA` not modelled.
@@ -1541,9 +1547,11 @@ need a run outside it (or CI) before anything here ships.
       replacement don't clear the old definer state; `set search_path` inside the body counts as pinned (FN).
   15. FP — CTS016 judges a view at creation, never after the replay (`alter view … set`, drop,
       replace); bare `with (security_invoker)` not accepted.
-  16. FP critical — `DROP POLICY` matches unquoted names case-sensitively.
+  16. ~~FP critical — `DROP POLICY` case-sensitive on unquoted names~~ **Fixed 2026-12-23**
+      (`policyName`: quoted keeps case, unquoted folds).
   17. Smaller: only schema `public` checked (exposed schemas in `config.toml` ignored); CTS017
-      substring test skips a table named `sequence_*` / `*function*`; `IF EXISTS ONLY` order.
+      substring test skips a table named `sequence_*` / `*function*`. (`IF EXISTS ONLY` order: fixed
+      2026-12-23.)
 
   *Server Actions / routes*
   18. ★ FN critical — a route that re-exports or assigns an imported handler (`export { POST } from`,
