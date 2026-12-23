@@ -1554,12 +1554,21 @@ need a run outside it (or CI) before anything here ships.
       2026-12-23.)
 
   *Server Actions / routes*
-  18. ★ FN critical — a route that re-exports or assigns an imported handler (`export { POST } from`,
-      `export const POST = imported`, `= wrapper(imported)`) is not analysed and the check reads "no
-      Route Handlers found", passed (`server-actions.ts` ~2105, ~2160). Must at least be `incomplete`.
-  19. ★ FN critical — action writes are recognised from a short verb list (`MUTATION_CALLS` ~114):
-      `findByIdAndDelete/Update`, `$executeRaw`, firestore `.doc().set()`, `deleteDoc`, knex `.del()`
-      read as no write; actions have no method-only fallback the way routes do.
+  18. ~~★ FN critical — a route whose handler is imported is not analysed~~ **Fixed 2026-12-23**
+      (`route-reexports.ts`). `export { X as POST } from`, `export const POST = imported` and
+      `= wrapper(imported)` are followed through the module index and the function analysed in the
+      file it is written in (its imports and auth helpers, its line numbers) under the route's path
+      and method — the finding says `POST /api/a` and carries `meta.route`. What cannot be followed
+      — a package, `export *`, a destructured `export const { GET, POST }`, a second re-export, a
+      name the target does not export — is now `incomplete`, never a pass. One level only.
+  19. ~~★ FN critical — writes the verb list does not know~~ **Fixed 2026-12-23** (`write-calls.ts`):
+      Mongoose `findByIdAnd*`/`findOneAndReplace|Remove`, Firebase v9 `setDoc|updateDoc|deleteDoc|addDoc`,
+      Prisma `$executeRaw`/`$executeRawUnsafe` (and as a tag), Firestore `.doc(…).set`, knex
+      `.where(…).del()`. `set` and `del` alone stay unrecognised (`map.set`, `params.set`,
+      `redis.del` pinned clean). Adding them would have made CTS002 read `findByIdAndDelete(id)`'s
+      id as a payload written whole; `writtenArgs` now names the data-carrying arguments per verb.
+      Still open from the item: no method-only fallback for actions (`supabase.rpc(…)` alone), and
+      `$queryRawUnsafe('DELETE …')` text is not read.
   20. FN critical — `const auth = getAuth(); auth.deleteUser(uid)` credits the admin accessor as
       authentication (~1074); only the chained form is tested.
   21. FN critical→low — public-by-design names match any segment and hyphen parts:

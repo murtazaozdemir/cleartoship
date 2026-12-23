@@ -4,6 +4,9 @@ import {
   traverse, buildModuleIndex, Suppressions, emptyResult,
 } from '../internal.js';
 import { isPublicByDesign } from './public-by-design.js';
+import { foreignHandlers, exportedBinding, authorizationChecks } from './route-reexports.js';
+import type { ForeignHandler } from './route-reexports.js';
+import { isChainedWrite, SQL_TAG, WRITE_TAG, writtenArgs } from './write-calls.js';
 import {
   authHelpersFor, isAccessorOnly, isUserLookup, memberPath, resolveWrapper,
   CREDENTIAL_HEADERS, SECRET_ENV, SUPABASE_GET_SESSION,
@@ -1100,7 +1103,7 @@ function analyseFunction(
     }
     if (VALIDATION_CALLS.has(tail)) info.hasValidation = true;
     if (
-      MUTATION_CALLS.has(tail) &&
+      (MUTATION_CALLS.has(tail) || isChainedWrite(tail, full)) &&
       !NOT_A_DATA_WRITE.test(full) &&
       !NOT_A_DATA_RECEIVER.test(full) &&
       !isInProcessMutation(inner.node, localInProcess) &&
@@ -1139,7 +1142,7 @@ function analyseFunction(
           inspectWritten(prop.value, depth + 1);
         }
       };
-      for (const arg of inner.node.arguments ?? []) inspectWritten(arg, 0);
+      for (const arg of writtenArgs(tail, inner.node.arguments ?? [])) inspectWritten(arg, 0);
     }
     if (tail === 'from' || tail === 'select' || tail === 'findMany' || tail === 'findUnique' || tail === 'findFirst') {
       info.hasRead = true;
@@ -1179,9 +1182,9 @@ function analyseFunction(
     OptionalCallExpression: inspect,
     TaggedTemplateExpression(inner: any) {
       const tag = calleeName(inner.node.tag);
-      if (!/(^|\.)sql$/.test(tag)) return;
+      if (!SQL_TAG.test(tag)) return;
       const text = inner.node.quasi.quasis.map((q: any) => q.value.raw).join(' ');
-      if (/\b(insert\s+into|update\s+|delete\s+from)/i.test(text)) {
+      if (WRITE_TAG.test(tag) || /\b(insert\s+into|update\s+|delete\s+from)/i.test(text)) {
         info.hasMutation = true;
         mutationPaths.push(inner);
         if (info.mutationLine === null) {
@@ -1690,6 +1693,8 @@ export const serverActionsScanner: Scanner = {
     };
     /** Handlers credited to a wrapper by its name alone, by wrapper (and package). */
     const nameOnly = new Map<string, string[]>();
+    /** Route exports whose function lives in another module; analysed after every file (route-reexports.ts). */
+    const foreign: { routeRel: string; routeFile: string; routeAst: any; h: ForeignHandler }[] = [];
 
     for (const file of ctx.files) {
       if (!isScript(file)) continue;
@@ -1721,7 +1726,9 @@ export const serverActionsScanner: Scanner = {
       }
     }
 
-    function analyseFile(file: string, relPath: string, source: string, ast: any, routeFile: boolean, pagesApi: boolean) {
+    type As = { route: string; routeFile: string; routeAst: any; h: ForeignHandler };
+    function analyseFile(file: string, relPath: string, source: string, ast: any, routeFile: boolean, pagesApi: boolean, as?: As) {
+      const routeRel = as?.route ?? relPath; // the path the handler is served at
       const suppress = new Suppressions(source, relPath);
       // The program's own directive prologue. A regex over the first lines used to read
       // an indented inline `'use server'` as the module's, turning every export into an action.
@@ -1763,7 +1770,8 @@ export const serverActionsScanner: Scanner = {
         if (!isAction && !isRoute) return;
         analysed.add(node);
 
-        const info = analyseFunction(path, name, facts, wrappers, (w) => resolveWrapper(w, file, ast, wrapperOptions));
+        const info = analyseFunction(path, name, facts, wrappers, (w) =>
+          as?.h.wrappers.includes(w) ? resolveWrapper(w, as.routeFile, as.routeAst, wrapperOptions) : resolveWrapper(w, file, ast, wrapperOptions));
         for (const v of info.nameOnlyWrappers) {
           const key = v.from ? `\`${v.wrapper}\` from \`${v.from}\`` : `\`${v.wrapper}\``;
           nameOnly.set(key, [...(nameOnly.get(key) ?? []), `${relPath}:${name}`]);
@@ -1774,7 +1782,7 @@ export const serverActionsScanner: Scanner = {
         const kind = isRoute ? 'Route Handler' : 'Server Action';
         const routePath = pagesApi
           ? relPath.replace(/^(.*\/)?(src\/)?pages/, '').replace(/\.[tj]sx?$/, '').replace(/\/index$/, '')
-          : relPath.replace(/^(src\/)?app/, '').replace(/\/route\.[tj]sx?$/, '');
+          : routeRel.replace(/^(src\/)?app/, '').replace(/\/route\.[tj]sx?$/, '');
         const exposure = isRoute
           ? `\`${httpMethod === ANY_METHOD ? '*' : httpMethod} ${routePath || '/'}\` is a public HTTP endpoint.`
           : 'Server Actions compile to public HTTP POST endpoints — anyone can invoke this by ID, the UI is not a gate.';
@@ -1800,14 +1808,14 @@ export const serverActionsScanner: Scanner = {
         const isWebhook =
           isRoute &&
           (httpMethod === 'POST' || httpMethod === ANY_METHOD) &&
-          /webhook|\bhooks?\b|stripe|clerk|svix/i.test(relPath);
-        const isCron = isRoute && /(^|\/)(cron|scheduled|jobs?)(\/|$)/i.test(relPath);
+          /webhook|\bhooks?\b|stripe|clerk|svix/i.test(routeRel);
+        const isCron = isRoute && /(^|\/)(cron|scheduled|jobs?)(\/|$)/i.test(routeRel);
 
         // Unauthenticated by design: a route by its path, an action by its own
         // name. See public-by-design.ts for why those are different questions.
         const intentionallyPublic = isPublicByDesign({
           isRoute,
-          relPath,
+          relPath: routeRel,
           name,
           readsRequestInput: info.readsRequestInput,
         });
@@ -1885,7 +1893,7 @@ export const serverActionsScanner: Scanner = {
             line: info.mutationLine ?? info.line,
             cwe: 'CWE-306: Missing Authentication for Critical Function',
             owasp: 'A01:2025 - Broken Access Control',
-            meta: { action: name, kind, ...(info.guestOnly ? { guestOnly: true } : {}) },
+            meta: { action: name, kind, ...(as ? { route: routeRel } : {}), ...(info.guestOnly ? { guestOnly: true } : {}) },
           });
         }
 
@@ -1915,7 +1923,7 @@ export const serverActionsScanner: Scanner = {
             line: info.wholePayloadLine ?? info.line,
             cwe: 'CWE-20: Improper Input Validation',
             owasp: 'A05:2025 - Injection',
-            meta: { action: name, kind },
+            meta: { action: name, kind, ...(as ? { route: routeRel } : {}) },
           });
         }
 
@@ -1935,7 +1943,7 @@ export const serverActionsScanner: Scanner = {
             line: info.serviceRoleLine,
             cwe: 'CWE-250: Execution with Unnecessary Privileges',
             owasp: 'A01:2025 - Broken Access Control',
-            meta: { action: name, kind },
+            meta: { action: name, kind, ...(as ? { route: routeRel } : {}) },
           });
         }
 
@@ -1955,7 +1963,7 @@ export const serverActionsScanner: Scanner = {
             line: info.getSessionLine,
             cwe: 'CWE-287: Improper Authentication',
             owasp: 'A07:2025 - Authentication Failures',
-            meta: { action: name, kind },
+            meta: { action: name, kind, ...(as ? { route: routeRel } : {}) },
           });
         }
 
@@ -1974,7 +1982,7 @@ export const serverActionsScanner: Scanner = {
             line: info.spreadLine,
             cwe: 'CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes',
             owasp: 'A01:2025 - Broken Access Control',
-            meta: { action: name, kind },
+            meta: { action: name, kind, ...(as ? { route: routeRel } : {}) },
           });
         }
 
@@ -1990,7 +1998,7 @@ export const serverActionsScanner: Scanner = {
             severity: 'critical',
             title: 'Webhook endpoint does not verify its signature',
             detail:
-              `\`${relPath}\` looks like a webhook receiver but nothing in \`${name}\` verifies the ` +
+              `\`${routeRel}\` looks like a webhook receiver but nothing in \`${name}\` verifies the ` +
               'provider signature. Webhook URLs are not secret and the payload is entirely ' +
               'attacker-controlled, so anyone who learns the URL can post a forged event — a fake ' +
               '`checkout.session.completed` grants themselves a paid plan.',
@@ -2002,7 +2010,7 @@ export const serverActionsScanner: Scanner = {
             line: info.line,
             cwe: 'CWE-345: Insufficient Verification of Data Authenticity',
             owasp: 'A08:2025 - Software & Data Integrity Failures',
-            meta: { kind, route: relPath },
+            meta: { kind, route: routeRel },
           });
         }
 
@@ -2015,7 +2023,7 @@ export const serverActionsScanner: Scanner = {
             severity: 'high',
             title: 'Cron endpoint is callable by anyone',
             detail:
-              `\`${relPath}\` is a scheduled job route, but \`${name}\` checks neither a shared ` +
+              `\`${routeRel}\` is a scheduled job route, but \`${name}\` checks neither a shared ` +
               'secret nor a session. The path is public HTTP like any other, so anyone can trigger the ' +
               'job — repeatedly, and at a time of their choosing.',
             fix:
@@ -2024,7 +2032,7 @@ export const serverActionsScanner: Scanner = {
             line: info.line,
             cwe: 'CWE-306: Missing Authentication for Critical Function',
             owasp: 'A01:2025 - Broken Access Control',
-            meta: { kind, route: relPath },
+            meta: { kind, route: routeRel },
           });
         }
 
@@ -2050,14 +2058,14 @@ export const serverActionsScanner: Scanner = {
             line: info.mutationLine ?? info.line,
             cwe: 'CWE-639: Authorization Bypass Through User-Controlled Key',
             owasp: 'A01:2025 - Broken Access Control',
-            meta: { action: name, kind },
+            meta: { action: name, kind, ...(as ? { route: routeRel } : {}) },
           });
         }
       };
 
       // Validation that opts out of validating. Reported per file, since the
       // schema is usually declared at module scope, away from the action.
-      if (programUseServer || routeFile || pagesApi) {
+      if ((programUseServer || routeFile || pagesApi) && !as) {
         LOOSE_SCHEMA.lastIndex = 0;
         const loose = LOOSE_SCHEMA.exec(source);
         if (loose) {
@@ -2143,6 +2151,19 @@ export const serverActionsScanner: Scanner = {
               });
             }
           }
+          if (as) {
+            const b = exportedBinding(program.node, as.h.imported);
+            const dflt = (program.get('body') as any[]).find((st) => st.node.type === 'ExportDefaultDeclaration');
+            const r = b && 'local' in b ? (b.local === 'default' ? resolveFn(dflt?.get('declaration'), locals) : locals.get(b.local)) : null;
+            if (r) handle(r.fn, as.h.imported, true, as.h.method, [...as.h.wrappers, ...r.wrappers]);
+            else result.incomplete!.push(`\`${as.route}\` exports ${as.h.method} as \`${as.h.imported}\` from \`${relPath}\`, ${b && 'from' in b ? `which re-exports it from \`${b.from}\`` : 'where no function by that name was found'}, so that handler was NOT checked for authorization`);
+            return;
+          }
+          if (routeFile) {
+            const f = foreignHandlers(program.node, (m) => ROUTE_METHOD.test(m), calleeName);
+            for (const h of f.found) foreign.push({ routeRel: relPath, routeFile: file, routeAst: ast, h });
+            for (const u of f.unfollowed) result.incomplete!.push(`\`${relPath}\` exports handlers through ${u}, which is not followed, so they were NOT checked for authorization`);
+          }
 
           for (const st of program.get('body') as any[]) {
             const n = st.node;
@@ -2182,7 +2203,7 @@ export const serverActionsScanner: Scanner = {
         // Inline actions: any function whose own body opens with `'use server'`, exported
         // or not — typically declared inside a Server Component and passed to a form.
         Function(path: any) {
-          if (!hasDirective(path.node, 'use server')) return;
+          if (as || !hasDirective(path.node, 'use server')) return;
           const n = path.node;
           const pn = path.parentPath?.node;
           const name =
@@ -2196,42 +2217,21 @@ export const serverActionsScanner: Scanner = {
       });
     }
 
-    // A wrapper credited on its name alone is a guess, not a verified check. Not a finding —
-    // most are fine, and a finding per handler would bury the real ones — but the scan
-    // must not present it as verified either, so it is said, with the handlers it covers.
-    let nameOnlyCount = 0;
-    for (const [wrapper, handlers] of nameOnly) {
-      nameOnlyCount += handlers.length;
-      result.warnings.push(
-        `${handlers.length} Server Action / Route Handler${handlers.length === 1 ? ' was' : 's were'} counted as ` +
-          `authenticated because ${wrapper} is named like an auth wrapper; its source was not read, so that is ` +
-          `unverified (${handlers.slice(0, 3).join(', ')}${handlers.length > 3 ? ', …' : ''})`,
-      );
+    for (const f of foreign) {
+      const target = helperOptions.index.resolve(f.h.spec, f.routeFile);
+      const src = target ? read(target) : null;
+      let tast: any = null;
+      try { tast = src !== null ? parseSource(src, target!) : null; } catch { /* reported below */ }
+      if (!target || !tast) {
+        result.incomplete!.push(`\`${f.routeRel}\` exports ${f.h.method} from \`${f.h.spec}\`, which ${target ? 'could not be parsed' : 'is not a first-party file in this scan'}, so that handler was NOT checked for authorization`);
+        continue;
+      }
+      try { analyseFile(target, rel(ctx.root, target), src!, tast, false, false, { route: f.routeRel, routeFile: f.routeFile, routeAst: f.routeAst, h: f.h }); }
+      catch (err) { result.incomplete!.push(`could not analyse the ${f.h.method} handler \`${f.routeRel}\` imports (${err instanceof Error ? err.message : String(err)}), so it was NOT checked for authorization`); }
     }
-    const nameOnlyNote = nameOnlyCount
-      ? `${nameOnlyCount} credited to a wrapper by name only, unverified`
-      : undefined;
-    if (actionCount > 0) {
-      result.checks.push({
-        label: `Server Action authorization (${actionCount} action${actionCount === 1 ? '' : 's'} analysed)`,
-        passed: !result.findings.some((f) => f.id === 'CTS001' || f.id === 'CTS003'),
-        ...(nameOnlyNote ? { note: nameOnlyNote } : {}),
-      });
-    }
-    if (routeCount > 0) {
-      result.checks.push({
-        label: `Route Handler authorization (${routeCount} handler${routeCount === 1 ? '' : 's'} analysed)`,
-        passed: !result.findings.some((f) => f.id === 'CTS001' && f.meta?.kind === 'Route Handler'),
-        ...(nameOnlyNote ? { note: nameOnlyNote } : {}),
-      });
-    }
-    if (actionCount === 0 && routeCount === 0) {
-      result.checks.push({
-        label: 'Server Action authorization',
-        passed: true,
-        note: 'no Server Actions or Route Handlers found',
-      });
-    }
+    const summary = authorizationChecks(result.findings, nameOnly, actionCount, routeCount);
+    result.warnings.push(...summary.warnings);
+    result.checks.push(...summary.checks);
     return result;
   },
 };
