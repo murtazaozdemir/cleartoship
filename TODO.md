@@ -1551,6 +1551,27 @@ Locally the same 9 sandbox-only `.env` failures throughout.
   built CLI; ★ = re-reproduced independently. FN = reported clean, FP = reported wrongly. Ordered
   within each area by harm. Fix each with a test that also pins a look-alike that must keep firing.
 
+  **Still open (as of 2026-12-23; 35 of the 44 are fixed, details under each number below):**
+  - [ ] 17 — RLS: only schema `public` is checked (exposed schemas in `config.toml` ignored); the
+        CTS017 substring test skips a table named `sequence_*` / `*function*`.
+  - [ ] 19 (rest) — no method-only fallback for actions (`supabase.rpc(…)` alone);
+        `$queryRawUnsafe('DELETE …')` text is not read.
+  - [ ] 30 (rest) — a file-less SARIF result now has no `locations`: valid SARIF 2.1.0, but not yet
+        checked against GitHub's code-scanning upload.
+  - [ ] 34 (rest) — CTS080–085 for Python agent code (`openai`, `anthropic`, `langchain`). Now
+        reported as not covered; still not checked. Measure on real code first.
+  - [ ] 35 (rest) — VG010's Python false positives (guard credits are backtick-only) and the
+        400-char statement window. Reproduce the rows before building (rows-first rule).
+  - [ ] 36–44 (lower; the audit grouped these, split here by what each one is):
+    - [ ] GraphQL, redis and URL strings tripping VG010's weak SQL keywords.
+    - [ ] `ORDER BY ${sort}` credited by a bind parameter elsewhere in the statement.
+    - [ ] f-string, `.format` and triple-quoted (`"""`) VG010 false-negative variants.
+    - [ ] One OSV advisory counted twice.
+    - [ ] `preprepare` / `postprepare` script hooks not read.
+    - [ ] Two secret maskers give different masks for the same value (no leak: six raw secrets
+          grepped across all five output formats, zero hits).
+    - (Not a defect: a network failure is correctly reported as incomplete, verified.)
+
   *Secrets and dependencies*
   1. ~~★ FN critical — every PEM private key discarded as a placeholder~~ **Fixed 2026-12-23.**
      `REPEATED_RUN` matched the `-----` armour. Both rules now judge the key *body*
