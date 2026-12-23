@@ -1551,7 +1551,7 @@ Locally the same 9 sandbox-only `.env` failures throughout.
   built CLI; ★ = re-reproduced independently. FN = reported clean, FP = reported wrongly. Ordered
   within each area by harm. Fix each with a test that also pins a look-alike that must keep firing.
 
-  **Still open (as of 2026-12-23; 35 of the 44 are fixed, details under each number below):**
+  **Still open (as of 2026-12-23: 32 of the 44 are fixed, 19 and 30 with a remainder; details under each number below):**
   - [ ] 17 — RLS: only schema `public` is checked (exposed schemas in `config.toml` ignored); the
         CTS017 substring test skips a table named `sequence_*` / `*function*`.
   - [ ] 19 (rest) — no method-only fallback for actions (`supabase.rpc(…)` alone);
