@@ -1519,6 +1519,11 @@ the network stubbed in-process, recording every query instead.
 Python (3, 4) followed: `pyproject.toml` dependencies had never carried a version, so not one
 was ever sent to OSV, and requirement lines that install from a URL were looked up on PyPI by
 whatever word came first.
+RLS 12–15 closed the SQL area: function grants and revokes read whole (roles, every listed
+function, balanced arguments, schema-wide grants), ALTER FUNCTION and invoker replacements,
+function attributes read with the body blanked, a view ledger judged after the replay, and table
+renames. The corpus check on 12 is what caught that one migration kept in three copies would
+report its grant three times; repeated grants now merge.
 Locally the same 9 sandbox-only `.env` failures throughout.
 
 ## Open
@@ -1589,7 +1594,10 @@ Locally the same 9 sandbox-only `.env` failures throughout.
       grant given again merges into one. Corpus: 71 projects, one changed. Its first run showed the
       same anon grant three times (the migration exists in three copies), which is what made the
       merge necessary; after it, the one finding the old build gave, at the same line.
-  13. FP/FN — `ALTER TABLE … RENAME TO` / `SET SCHEMA` not modelled.
+  13. ~~FP/FN — `ALTER TABLE … RENAME TO` / `SET SCHEMA` not modelled~~ **Fixed 2026-12-23**
+      (`applyTableRename`, `rls-policies.ts`): the table, its RLS state and its policies move to
+      the new name; a move out of `public` ends its exposure; `RENAME COLUMN` is left alone.
+      Corpus: 71 projects, no medium-or-higher finding added or lost.
   14. ~~FP — CTS015/CTS052: `ALTER FUNCTION … SET search_path` and an invoker replacement don't
       clear the definer state; `set search_path` inside the body counts as pinned~~ **Fixed
       2026-12-23** (`declareFunction`, `applyAlterFunction`, `functionHeader`): every CREATE

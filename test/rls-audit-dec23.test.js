@@ -207,3 +207,27 @@ test('CTS016: ALTER VIEW, DROP and a replacement are applied before a view is ju
   assert.deepEqual(await cts016(['create materialized view public.m as select 1;', 'drop materialized view public.m;']), []);
   assert.deepEqual(await cts016(['create view public.u as select email from auth.users;']), ['CTS019:critical']);
 });
+
+// --- item 13: a renamed or moved table keeps its state under its new name ------
+test('ALTER TABLE RENAME TO / SET SCHEMA move the table, its RLS state and its policies (item 13)', async () => {
+  const bare = ['create table public.t (id uuid primary key, user_id uuid);'];
+  const unprotected = async (sql) => (await rls({ '0001_t.sql': sql.join('\n') })).filter((f) => /^CTS01[0-4]/.test(f));
+  const base = await unprotected(bare);
+  assert.ok(base.length > 0, 'a public table without RLS is reported');
+  // Moved out of the exposed schema: nothing to report.
+  assert.deepEqual(await unprotected([...bare, 'alter table public.t set schema private;']), []);
+  // Renamed: the new name is the same unprotected table, reported once, not zero times.
+  assert.deepEqual(await unprotected([...bare, 'alter table public.t rename to t2;']), base);
+  // Renamed after RLS and an owner policy: still protected under the new name.
+  assert.deepEqual(
+    await unprotected([
+      ...bare,
+      'alter table public.t enable row level security;',
+      'create policy "own" on public.t for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());',
+      'alter table if exists only public.t rename to t2;',
+    ]),
+    [],
+  );
+  // A column rename is not a table rename.
+  assert.deepEqual(await unprotected([...bare, 'alter table public.t rename column user_id to owner_id;']), base);
+});

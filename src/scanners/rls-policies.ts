@@ -121,3 +121,37 @@ export function applyAlterPolicy(
   target.line = line;
   return true;
 }
+
+const ALTER_TABLE_HEAD = new RegExp(
+  `^alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:only\\s+)?(?:if\\s+exists\\s+)?(${QUALIFIED_NAME})\\s+(rename\\s+to|set\\s+schema)\\s+(${QUALIFIED_NAME})`,
+  'i',
+);
+
+/**
+ * `ALTER TABLE a RENAME TO b` and `… SET SCHEMA s` move a table, its RLS state and its
+ * policies to the new name. Unmodelled, the old name kept its findings (a table moved to a
+ * private schema still reported as exposed) and the new one started without its policies.
+ * `RENAME COLUMN … TO` and `RENAME CONSTRAINT` are not this. True when the statement was one.
+ */
+export function applyTableRename<T extends { name: string; createdInPublic: boolean }>(
+  flat: string,
+  tables: Map<string, T>,
+  policies: { table: string }[],
+): boolean {
+  const m = ALTER_TABLE_HEAD.exec(flat);
+  if (!m) return false;
+  const from = normaliseTable(m[1]!);
+  const target = normaliseTable(m[3]!).split('.').pop()!;
+  const to = /^rename/i.test(m[2]!)
+    ? `${from.split('.')[0]}.${target}`
+    : `${normaliseTable(m[3]! + '.x').split('.')[0]}.${from.split('.').pop()}`;
+  const t = tables.get(from);
+  if (t) {
+    tables.delete(from);
+    t.name = to;
+    t.createdInPublic = to.startsWith('public.');
+    tables.set(to, t);
+  }
+  for (const p of policies) if (p.table === from) p.table = to;
+  return true;
+}

@@ -6,7 +6,7 @@ import {
 // Not re-exported through internal.ts; sql.ts has no imports of its own, so
 // reaching it directly cannot introduce an initialisation-order cycle.
 import { blankSqlComments } from '../utils/sql.js';
-import { policyName, migrationOrder, applyAlterPolicy, parsePolicyTail } from './rls-policies.js';
+import { policyName, migrationOrder, applyAlterPolicy, parsePolicyTail, applyTableRename } from './rls-policies.js';
 import { FunctionLedger, applyFunctionStatement, declareFunction, functionTargets } from './sql-functions.js';
 import { ViewLedger } from './rls-views.js';
 import { adjustForPath } from '../utils/paths.js';
@@ -629,6 +629,7 @@ function analyseProject(
           continue;
         }
 
+        if (applyTableRename(flat, tables, policies)) continue;
         const dropped = droppedTables(flat);
         if (dropped) { for (const name of dropped) tables.delete(name); continue; }
 
