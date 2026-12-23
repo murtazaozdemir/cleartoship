@@ -1516,6 +1516,9 @@ what the online run hid. An online corpus run was not possible from the session 
 `fetch` does not use its proxy, so every lookup failed and the comparison came back vacuously
 "unchanged" — caught by checking that OSV had answered at all). The comparison was redone with
 the network stubbed in-process, recording every query instead.
+Python (3, 4) followed: `pyproject.toml` dependencies had never carried a version, so not one
+was ever sent to OSV, and requirement lines that install from a URL were looked up on PyPI by
+whatever word came first.
 Locally the same 9 sandbox-only `.env` failures throughout.
 
 ## Open
@@ -1544,9 +1547,16 @@ Locally the same 9 sandbox-only `.env` failures throughout.
      vendored CVE rules stand down only in directories OSV answered for (`CheckSummary.covers`);
      `14.x` / `^1` floor to `14.0.0` / `1.0.0`, and what still has no version is counted in the
      check's note. Not done: pnpm's per-importer versions (still name-keyed, first seen).
-  3. FN — `pyproject.toml` dependencies are never CVE-checked (range always `''`, ~112); no
-     poetry/uv/Pipfile lock is read.
-  4. FP critical — a pip VCS line `git+https://…` is read as package `git` → CTS020 "hallucinated".
+  3. ~~FN — `pyproject.toml` dependencies are never CVE-checked~~ **Fixed 2026-12-23**: PEP 508
+     strings and Poetry tables carry their range (extras and markers dropped), `poetry.lock`,
+     `uv.lock` and `Pipfile.lock` are read (PEP 503 names, nearest lockfile), Poetry dev groups and
+     `[dependency-groups]` are dev, and the floor ignores `<…` and `!=…` (`!=1.0,>=2.0` was 1.0).
+  4. ~~FP critical — a pip VCS line `git+https://…` is read as package `git`~~ **Fixed 2026-12-23**:
+     VCS, URL, path and PEP 508 `name @ url` requirements, and Poetry `{ git/path/url = … }`, are
+     not looked up. Corpus (71 projects, network stubbed): 9 change, 1138→1259 OSV queries, +124
+     almost all Python projects that had sent none; the 3 dropped are a spaCy model declared
+     `en_core_web_sm @ https://…whl`, which PyPI does not host — online it was a CTS020 critical
+     in three apps.
   5. Wrong severity — `optionalDependencies` / `peerDependencies` are treated as dev (`low`, "does
      not ship"). (The dedupe half is fixed with 2: for one name@version, a runtime declaration is
      the one reported.)

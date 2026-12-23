@@ -58,13 +58,16 @@ function collectFromPackageJson(source: string, relPath: string): Declared[] {
 function collectFromRequirements(source: string, relPath: string): Declared[] {
   const out: Declared[] = [];
   source.split('\n').forEach((raw, i) => {
+    // A VCS, URL or path requirement installs from there, not from PyPI: read as a
+    // name, `git+https://…` was the package `git`, reported as hallucinated.
+    if (notFromRegistry(raw.trim())) return;
     const line = raw.split('#')[0]!.trim();
     if (!line || line.startsWith('-')) return;
     const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*(.*)$/.exec(line);
     if (!m) return;
     out.push({
       name: m[1]!,
-      range: (m[3] ?? '').trim(),
+      range: pep508Range(m[3] ?? ''),
       ecosystem: 'pypi',
       file: relPath,
       line: i + 1,
@@ -74,10 +77,29 @@ function collectFromRequirements(source: string, relPath: string): Declared[] {
   return out;
 }
 
+/** `git+https://…`, `https://…/x.whl`, `./libs/x`, or PEP 508 `name @ url`. */
+function notFromRegistry(spec: string): boolean {
+  return (
+    /^[a-z][a-z0-9+.-]*:\/\//i.test(spec) ||
+    /^(git|hg|svn|bzr)\+/i.test(spec) ||
+    /^(\.{1,2}[\\/]|[\\/~])/.test(spec) ||
+    /^[A-Za-z0-9][A-Za-z0-9._-]*\s*(\[[^\]]*\])?\s*@/.test(spec)
+  );
+}
+
+/** What follows the name in a PEP 508 string, less its environment marker. */
+function pep508Range(rest: string): string {
+  return rest.split(';')[0]!.replace(/^\s*\[[^\]]*\]/, '').replace(/^\s*\(|\)\s*$/g, '').trim();
+}
+
+/** Tables whose packages are never installed by a user of the project. */
+const PYPROJECT_DEV = /\[(tool\.poetry\.dev-dependencies|tool\.poetry\.group\.(dev|test|tests|lint|docs|typing)\.dependencies|dependency-groups)\]/;
+
 function collectFromPyproject(source: string, relPath: string): Declared[] {
   const out: Declared[] = [];
   const lines = source.split('\n');
   let inDeps = false;
+  let dev = false;
   let inlineArray = false; // opened by `dependencies = [` inside [project]
   lines.forEach((raw, i) => {
     const line = raw.trim();
@@ -90,6 +112,7 @@ function collectFromPyproject(source: string, relPath: string): Declared[] {
         /\[(tool\.poetry\.(dev-)?dependencies|tool\.poetry\.group\.[\w.-]+\.dependencies|project\.optional-dependencies|dependency-groups)\]/.test(
           line,
         );
+      dev = PYPROJECT_DEV.test(line);
       inlineArray = false;
       return;
     }
@@ -110,7 +133,18 @@ function collectFromPyproject(source: string, relPath: string): Declared[] {
     const strItem = /["']([A-Za-z0-9][A-Za-z0-9._-]*)\s*[<>=!~ ]*[^"']*["']/.exec(line);
     const name = poetry?.[1] ?? strItem?.[1] ?? quoted?.[1];
     if (!name || name === 'python') return;
-    out.push({ name, range: '', ecosystem: 'pypi', file: relPath, line: i + 1, dev: false });
+    let range = '';
+    if (poetry) {
+      const value = line.slice(poetry[0].length).trim();
+      // `{ git = … }`, `{ path = … }`, `{ url = … }`: not a PyPI package.
+      if (/^\{[^}]*\b(git|path|url)\s*=/.test(value)) return;
+      range = /^["']([^"']*)["']/.exec(value)?.[1] ?? /\bversion\s*=\s*["']([^"']*)["']/.exec(value)?.[1] ?? '';
+    } else {
+      const str = /["']([^"']*)["']/.exec(line)?.[1] ?? '';
+      if (notFromRegistry(str)) return;
+      range = pep508Range(str.slice(name.length));
+    }
+    out.push({ name, range, ecosystem: 'pypi', file: relPath, line: i + 1, dev });
   });
   return out;
 }

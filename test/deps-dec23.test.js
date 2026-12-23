@@ -22,11 +22,12 @@ function project(files) {
 
 async function online(root) {
   const asked = [];
+  const registryAsked = [];
   const real = globalThis.fetch;
   const prevCache = process.env.CLEARTOSHIP_CACHE;
   process.env.CLEARTOSHIP_CACHE = mkdtempSync(join(tmpdir(), 'cts-cache-'));
   const json = (v) => new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } });
-  const vulnerable = (q) => q.package.name === 'next' && q.version === '13.0.0';
+  const vulnerable = (q) => (q.package.name === 'next' && q.version === '13.0.0') || (q.package.name === 'requests' && q.version === '2.19.0');
   globalThis.fetch = async (url, init) => {
     const u = String(url);
     if (u.includes('api.osv.dev/v1/querybatch')) {
@@ -39,11 +40,13 @@ async function online(root) {
     }
     if (u.includes('api.npmjs.org/downloads')) return json({ downloads: 5_000_000 });
     if (u.includes('registry.npmjs.org/')) return json({ name: 'x', versions: { '1.0.0': {} }, time: { created: '2015-01-01T00:00:00Z' } });
+    if (u.includes('pypi.org/')) registryAsked.push('pypi:' + u.split('/pypi/')[1]?.split('/')[0]);
+    if (u.includes('pypi.org/')) return json({ info: { name: 'x' }, releases: { '1.0': [{ upload_time_iso_8601: '2015-01-01T00:00:00Z' }] } });
     return new Response('not stubbed', { status: 500 });
   };
   try {
     const r = await scan({ root, noCommunity: true });
-    return { r, asked: asked.sort(), cts024: r.findings.filter((f) => f.id === 'CTS024').map((f) => `${f.file} ${f.meta?.version}`) };
+    return { r, registryAsked, asked: asked.sort(), cts024: r.findings.filter((f) => f.id === 'CTS024').map((f) => `${f.file} ${f.meta?.version}`) };
   } finally {
     globalThis.fetch = real;
     if (prevCache === undefined) delete process.env.CLEARTOSHIP_CACHE;
@@ -107,4 +110,55 @@ test('x-ranges and bare majors have a floor to query; the rest say they were not
   assert.deepEqual(asked, ['next@13.0.0']);
   const dep = r.checks.find((c) => c.label.startsWith('Dependency verification'));
   assert.match(dep?.note ?? '', /1 with no installed version/);
+});
+
+test('pyproject.toml dependencies carry a version to check, from the range or a Python lockfile (item 3)', async () => {
+  const root = project({
+    'pyproject.toml': [
+      '[project]',
+      'name = "svc"',
+      'dependencies = [',
+      '  "requests[socks]>=2.19.0,!=2.20.0; python_version >= \'3.8\'",',
+      '  "flask<3",',
+      ']',
+      '',
+      '[tool.poetry.dependencies]',
+      'python = "^3.11"',
+      'pydantic = { version = "^2.5", extras = ["email"] }',
+      'mylib = { path = "../mylib" }',
+      '',
+      '[tool.poetry.group.dev.dependencies]',
+      'pytest = "^8.0"',
+    ].join('\n'),
+    'services/api/pyproject.toml': ['[project]', 'name = "api"', 'dependencies = ["Django>=4.0"]'].join('\n'),
+    'services/api/poetry.lock': ['[[package]]', 'name = "django"', 'version = "4.2.7"', ''].join('\n'),
+  });
+  const { asked, cts024, registryAsked } = await online(root);
+  assert.deepEqual(asked, ['Django@4.2.7', 'pydantic@2.5', 'pytest@8.0', 'requests@2.19.0']);
+  assert.deepEqual(cts024, ['pyproject.toml 2.19.0']);
+  assert.ok(!registryAsked.includes('pypi:mylib'), registryAsked.join(' '));
+});
+
+test('a VCS, URL or path requirement is not a PyPI package (item 4)', async () => {
+  const root = project({
+    'requirements.txt': [
+      'git+https://github.com/example/lib.git#egg=lib',
+      'https://example.com/pkgs/thing-1.0-py3-none-any.whl',
+      './vendor/localpkg',
+      'otherlib @ git+https://github.com/example/otherlib.git',
+      '-e .',
+      'requests==2.19.0',
+    ].join('\n'),
+  });
+  const { r, asked, registryAsked } = await online(root);
+  assert.deepEqual(asked, ['requests@2.19.0']);
+  assert.deepEqual(registryAsked.filter((n) => n.startsWith('pypi:')), ['pypi:requests']);
+  assert.equal(r.findings.filter((f) => f.id === 'CTS020').length, 0);
+});
+
+test('an upper bound or an exclusion is not a floor', () => {
+  assert.equal(rangeFloor('!=1.0,>=2.0'), '2.0');
+  assert.equal(rangeFloor('<3'), undefined);
+  assert.equal(rangeFloor('==2'), '2.0.0');
+  assert.equal(rangeFloor('~=1.4.2'), '1.4.2');
 });
