@@ -5,9 +5,9 @@ import {
 } from '../internal.js';
 // Not re-exported through internal.ts; sql.ts has no imports of its own, so
 // reaching it directly cannot introduce an initialisation-order cycle.
-import { blankSqlComments } from '../utils/sql.js';
+import { blankSqlComments, readBalanced } from '../utils/sql.js';
 import { policyName, migrationOrder, applyAlterPolicy, parsePolicyTail } from './rls-policies.js';
-import { FunctionLedger, arityOf, applyFunctionStatement } from './sql-functions.js';
+import { FunctionLedger, arityOf, applyFunctionStatement, functionTargets } from './sql-functions.js';
 import { adjustForPath } from '../utils/paths.js';
 import type { Finding, ProjectContext, ScanResult, Scanner } from '../internal.js';
 import { existsSync } from 'node:fs';
@@ -668,18 +668,11 @@ function analyseProject(
           const grantees = grant[3]!.split(',').map((r) => r.trim().replace(/^"(.*)"$/, '$1').toLowerCase());
           const writes = /\ball\b|\binsert\b|\bupdate\b|\bdelete\b|\btruncate\b/.test(privs);
           const target = grant[2]!.toLowerCase();
-          if (target.includes('function') && /\bexecute\b|\ball\b/.test(privs)) {
-            const fnName = new RegExp(`function\\s+(${QUALIFIED_NAME})`, 'i').exec(grant[2]!)?.[1];
-            const normalised = fnName ? normaliseTable(fnName) : null;
-            if (normalised && grantees.some((g) => UNAUTHENTICATED_ROLES.has(g))) {
-              const args = /function\s+[^(]*(\([^)]*\))/i.exec(grant[2]!)?.[1];
-              fns.grantToUnauthenticated({
-                name: normalised,
-                arity: args ? arityOf(args) : null,
-                grantees,
-                file: relPath,
-                line: stmt.line,
-              });
+          const fnTargets = /\bexecute\b|\ball\b/.test(privs) ? functionTargets(grant[2]!) : null;
+          if (fnTargets) {
+            // Every function the grant names, and `ALL FUNCTIONS IN SCHEMA`, not only the first.
+            if (grantees.some((g) => UNAUTHENTICATED_ROLES.has(g))) {
+              for (const t of fnTargets) fns.grantToUnauthenticated({ ...t, grantees, file: relPath, line: stmt.line });
             }
             continue;
           }
@@ -726,7 +719,8 @@ function analyseProject(
           if (declared) {
             const name = normaliseTable(declared);
             definerFunctions.add(name);
-            const argText = /^create\s+(?:or\s+replace\s+)?function\s+[^(]*(\([\s\S]*?\))/i.exec(flat)?.[1] ?? '()';
+            const open = flat.indexOf('(');
+            const argText = `(${(open === -1 ? null : readBalanced(flat, open)) ?? ''})`;
             fns.declare({
               name,
               arity: arityOf(argText),

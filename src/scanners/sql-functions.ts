@@ -1,5 +1,5 @@
 import type { Finding } from '../internal.js';
-import { normaliseTable, QUALIFIED_NAME } from '../utils/sql.js';
+import { normaliseTable, readBalanced, QUALIFIED_NAME } from '../utils/sql.js';
 
 /* ------------------------------------------------------------------------- *
  * Resolving a function across a migration series.
@@ -77,11 +77,66 @@ interface Definition {
 }
 
 interface AnonGrant {
+  /** Qualified name, or `schema.*` for `ALL FUNCTIONS IN SCHEMA`. */
   name: string;
   arity: number | null;
   grantees: string[];
   file: string;
   line: number;
+  /** Replay position; a schema-wide grant covers only functions that existed then. */
+  seq?: number;
+}
+
+/** Roles a grant to which makes a function callable without signing in. */
+const UNAUTHENTICATED = new Set(['anon', 'public']);
+
+/** One function a GRANT or REVOKE names. */
+export interface FunctionTarget {
+  name: string;
+  arity: number | null;
+}
+
+/**
+ * Every function a privilege statement's target names: `FUNCTION a(int), b(varchar(255))`,
+ * or `ALL FUNCTIONS IN SCHEMA public, api` as `public.*`, `api.*`. Arguments are read with
+ * balanced parentheses: cut at the first `)`, `varchar(255)` and `default now()` miscounted
+ * the arity, and a second function in the list was never read. Null if not a function target.
+ */
+export function functionTargets(target: string): FunctionTarget[] | null {
+  const all = /^\s*all\s+(?:functions|routines|procedures)\s+in\s+schema\s+([\s\S]+)$/i.exec(target);
+  if (all) return all[1]!.split(',').map((sch) => ({ name: `${normaliseTable(sch.trim() + '.x').split('.')[0]}.*`, arity: null }));
+  const head = /^\s*(?:function|routine|procedure)s?\s+/i.exec(target);
+  if (!head) return null;
+  const out: FunctionTarget[] = [];
+  const nameRe = new RegExp(`\\s*(${QUALIFIED_NAME})\\s*`, 'y');
+  let pos = head[0].length;
+  for (;;) {
+    nameRe.lastIndex = pos;
+    const m = nameRe.exec(target);
+    if (!m) break;
+    pos = nameRe.lastIndex;
+    let arity: number | null = null;
+    if (target[pos] === '(') {
+      const inner = readBalanced(target, pos);
+      if (inner === null) break;
+      arity = arityOf(`(${inner})`);
+      pos += inner.length + 2;
+    }
+    out.push({ name: normaliseTable(m[1]!), arity });
+    const comma = /^\s*,/.exec(target.slice(pos));
+    if (!comma) break;
+    pos += comma[0].length;
+  }
+  return out;
+}
+
+/** Same function, or a schema-wide target covering it; null arity matches every overload. */
+function covers(a: FunctionTarget, b: FunctionTarget): boolean {
+  const nameHit =
+    a.name === b.name ||
+    (a.name.endsWith('.*') && b.name.startsWith(a.name.slice(0, -1))) ||
+    (b.name.endsWith('.*') && a.name.startsWith(b.name.slice(0, -1)));
+  return nameHit && (a.arity === null || b.arity === null || a.arity === b.arity);
 }
 
 /**
@@ -96,12 +151,16 @@ export class FunctionLedger {
   private seen = new Map<string, Set<string>>();
   private dropped = new Set<string>();
   private grants: AnonGrant[] = [];
+  /** Replay position each key was first declared at, kept across `CREATE OR REPLACE`. */
+  private born = new Map<string, number>();
+  private seq = 0;
 
   /** `CREATE [OR REPLACE] FUNCTION`. Last one in series order wins. */
   declare(d: Definition): void {
     const k = key(d.name, d.arity);
     this.defs.set(k, d);
     this.dropped.delete(k);
+    if (!this.born.has(k)) this.born.set(k, ++this.seq);
     const shapes = this.seen.get(k) ?? new Set<string>();
     shapes.add(d.argText.replace(/\s+/g, ' ').trim().toLowerCase());
     this.seen.set(k, shapes);
@@ -121,6 +180,9 @@ export class FunctionLedger {
     if (!this.dropUnambiguous(k)) return;
     this.defs.delete(k);
     this.dropped.add(k);
+    // Dropping a function drops its privileges; a later CREATE starts without them.
+    this.born.delete(k);
+    this.grants = this.grants.filter((g) => !(g.name === name && (g.arity === null || g.arity === arity)));
   }
 
   private dropUnambiguous(k: string): boolean {
@@ -129,14 +191,21 @@ export class FunctionLedger {
 
   /** `GRANT EXECUTE ON FUNCTION … TO anon`. */
   grantToUnauthenticated(g: AnonGrant): void {
-    this.grants.push(g);
+    // Granting again what is already granted is one privilege, reported where it was last given.
+    const same = this.grants.filter((e) => e.name === g.name && e.arity === g.arity);
+    const grantees = [...new Set([...same.flatMap((e) => e.grantees), ...g.grantees])];
+    this.grants = this.grants.filter((e) => !same.includes(e));
+    this.grants.push({ ...g, grantees, seq: same[0]?.seq ?? ++this.seq });
   }
 
-  /** `REVOKE EXECUTE ON FUNCTION … FROM anon` cancels the grant above. */
-  revoke(name: string, arity: number | null): void {
-    this.grants = this.grants.filter(
-      (g) => g.name !== name || (arity !== null && g.arity !== null && g.arity !== arity),
-    );
+  /**
+   * `REVOKE EXECUTE ON FUNCTION … FROM anon` takes those roles off the grants it covers.
+   * Only the roles it names: `REVOKE … FROM authenticated` used to cancel an anon grant.
+   */
+  revoke(target: FunctionTarget, roles: string[]): void {
+    this.grants = this.grants
+      .map((g) => (covers(target, g) ? { ...g, grantees: g.grantees.filter((r) => !roles.includes(r)) } : g))
+      .filter((g) => g.grantees.some((r) => UNAUTHENTICATED.has(r)));
   }
 
   /** The surviving definition for a name/arity, or null if dropped or never made. */
@@ -173,26 +242,32 @@ export class FunctionLedger {
     }
 
     for (const g of this.grants) {
-      const d = this.surviving(g.name, g.arity);
+      const subjects = g.name.endsWith('.*')
+        ? [...this.defs.entries()]
+            .filter(([k, d]) => d.name.startsWith(g.name.slice(0, -1)) && (this.born.get(k) ?? 0) < (g.seq ?? 0))
+            .map(([, d]) => d)
+        : [this.surviving(g.name, g.arity)];
+      for (const d of subjects) {
       if (!d || !d.definer) continue;
       out.push({
         id: 'CTS052',
         severity: 'high',
         title: 'SECURITY DEFINER function is callable without signing in',
         detail:
-          `\`${g.name}\` runs with its owner's privileges and EXECUTE is granted to ` +
+          `\`${d.name}\` runs with its owner's privileges and EXECUTE is granted to ` +
           `${g.grantees.join(', ')}. Anyone holding the public anon key can call it, and whatever ` +
           'it does happens with the definer’s rights rather than theirs — Row Level Security ' +
           'included. Both the grant and the definition survive the migration series.',
         fix:
-          `REVOKE EXECUTE ON FUNCTION ${g.name} FROM anon, public;\n` +
+          `REVOKE EXECUTE ON FUNCTION ${d.name} FROM anon, public;\n` +
           'Grant it to `authenticated` only, and check the caller inside the function body.',
         file: g.file,
         line: g.line,
         cwe: 'CWE-269: Improper Privilege Management',
         owasp: 'A01:2025 - Broken Access Control',
-        meta: { function: g.name, grantees: g.grantees },
+        meta: { function: d.name, grantees: g.grantees },
       });
+      }
     }
 
     return out;
@@ -203,10 +278,23 @@ const DROP_FUNCTION = new RegExp(
   `^drop\\s+function\\s+(?:if\\s+exists\\s+)?(${QUALIFIED_NAME})\\s*(\\([^)]*\\))?`,
   'i',
 );
-const REVOKE_FUNCTION = new RegExp(
-  `^revoke\\s+(?:execute|all)[\\s\\S]*?\\bon\\s+function\\s+(${QUALIFIED_NAME})\\s*(\\([^)]*\\))?`,
-  'i',
-);
+/**
+ * `REVOKE [GRANT OPTION FOR] EXECUTE|ALL … ON <target> FROM <roles> [CASCADE|RESTRICT]`, split
+ * by searching for the keywords rather than one pattern with three open-ended parts.
+ */
+function parseRevoke(flat: string): { target: string; roles: string } | null {
+  if (!/^revoke\s+(?:grant\s+option\s+for\s+)?(?:execute|all)\b/i.test(flat)) return null;
+  const on = /\son\s/i.exec(flat);
+  const from = flat.toLowerCase().lastIndexOf(' from ');
+  if (!on || from < on.index) return null;
+  const roles = flat.slice(from + 6).replace(/\b(?:cascade|restrict)\b/gi, '').replace(/[;\s]+$/, '');
+  return { target: flat.slice(on.index + on[0].length, from), roles };
+}
+
+/** `anon, "public", authenticated` → lower-cased bare role names. */
+export function roleList(text: string): string[] {
+  return text.split(',').map((r) => r.trim().replace(/^group\s+/i, '').replace(/^"(.*)"$/, '$1').toLowerCase());
+}
 
 /**
  * Apply a `DROP FUNCTION` or `REVOKE … ON FUNCTION` to the ledger.
@@ -224,9 +312,10 @@ export function applyFunctionStatement(fns: FunctionLedger, flat: string): boole
     fns.drop(normaliseTable(drop[1]!), arityOf(drop[2] ?? '()'));
     return true;
   }
-  const revoke = REVOKE_FUNCTION.exec(flat);
-  if (revoke) {
-    fns.revoke(normaliseTable(revoke[1]!), revoke[2] ? arityOf(revoke[2]) : null);
+  const revoke = parseRevoke(flat.replace(/\s+/g, ' '));
+  const targets = revoke ? functionTargets(revoke.target) : null;
+  if (revoke && targets) {
+    for (const t of targets) fns.revoke(t, roleList(revoke.roles));
     return true;
   }
   return false;

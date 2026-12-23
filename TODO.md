@@ -1581,8 +1581,14 @@ Locally the same 9 sandbox-only `.env` failures throughout.
       character behind — harmless for the dialect test it feeds, now fixed.
   11. ~~★ FN/FP — migrations replayed in lexical order~~ **Fixed 2026-12-23**: `migrationOrder`
       compares digit runs as numbers; zero-padded and timestamped names sort as before.
-  12. FN high — CTS052: `REVOKE` ignores its `FROM` list; arity cut at the first `)` (`varchar(255)`,
-      `default now()`); only the first function in a grant is read; `ALL FUNCTIONS IN SCHEMA` skipped.
+  12. ~~FN high — CTS052: `REVOKE` ignores its `FROM` list; arity cut at the first `)`; only the first
+      function in a grant read; `ALL FUNCTIONS IN SCHEMA` skipped~~ **Fixed 2026-12-23**
+      (`functionTargets`, `parseRevoke` in `sql-functions.ts`): REVOKE takes off only the roles it
+      names, arguments are read balanced, every listed function counts, a schema-wide grant covers
+      the functions that existed when it ran, DROP FUNCTION drops the function's grants, and a
+      grant given again merges into one. Corpus: 71 projects, one changed. Its first run showed the
+      same anon grant three times (the migration exists in three copies), which is what made the
+      merge necessary; after it, the one finding the old build gave, at the same line.
   13. FP/FN — `ALTER TABLE … RENAME TO` / `SET SCHEMA` not modelled.
   14. FP — CTS015/CTS052: `ALTER FUNCTION … SET search_path` and a later `security invoker`
       replacement don't clear the old definer state; `set search_path` inside the body counts as pinned (FN).

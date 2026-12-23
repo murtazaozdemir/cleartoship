@@ -105,3 +105,59 @@ test('ALTER TABLE IF EXISTS ONLY is read', async () => {
     [],
   );
 });
+
+// --- item 12: which functions a GRANT or REVOKE names, and to whom ---------------
+const DEFINER = (name, args = '') =>
+  `create function public.${name}(${args}) returns void language sql security definer set search_path = '' as $$ select 1 $$;`;
+const cts052 = async (sql) => (await rls({ '0001_f.sql': sql.join('\n') })).filter((f) => f.startsWith('CTS052')).length;
+
+test('CTS052: REVOKE takes off only the roles it names (item 12)', async () => {
+  const grant = [DEFINER('wipe'), 'grant execute on function public.wipe() to anon;'];
+  assert.equal(await cts052([...grant, 'revoke execute on function public.wipe() from authenticated;']), 1);
+  assert.equal(await cts052([...grant, 'revoke execute on function public.wipe() from anon;']), 0);
+  assert.equal(await cts052([...grant, 'revoke all on function public.wipe() from public, anon cascade;']), 0);
+});
+
+test('CTS052: arity is read with balanced parentheses, and every function in a grant counts (item 12)', async () => {
+  // Two arguments, one of them varchar(255): the revoke names the same function.
+  assert.equal(
+    await cts052([
+      DEFINER('rename', 'id uuid, label varchar(255)'),
+      'grant execute on function public.rename(uuid, varchar(255)) to anon;',
+      'revoke execute on function public.rename(uuid, varchar) from anon;',
+    ]),
+    0,
+  );
+  // A second function in the same grant was never read.
+  assert.equal(
+    await cts052([DEFINER('a'), DEFINER('b'), 'grant execute on function public.a(), public.b() to anon;']),
+    2,
+  );
+  // A default with a call in it does not cut the argument list short.
+  assert.equal(
+    await cts052([
+      DEFINER('stamp', 'at timestamptz default now(), who uuid'),
+      'grant execute on function public.stamp(timestamptz, uuid) to anon;',
+    ]),
+    1,
+  );
+});
+
+test('CTS052: ALL FUNCTIONS IN SCHEMA covers the functions that existed then (item 12)', async () => {
+  assert.equal(await cts052([DEFINER('a'), DEFINER('b'), 'grant execute on all functions in schema public to anon;']), 2);
+  assert.equal(await cts052(['grant execute on all functions in schema public to anon;', DEFINER('later')]), 0);
+  assert.equal(
+    await cts052([DEFINER('a'), 'grant execute on all functions in schema public to anon;', 'revoke execute on all functions in schema public from anon;']),
+    0,
+  );
+  // Dropping a function drops its privileges; re-creating it does not bring the grant back.
+  assert.equal(
+    await cts052([DEFINER('a'), 'grant execute on function public.a() to anon;', 'drop function public.a();', DEFINER('a')]),
+    0,
+  );
+});
+
+test('CTS052: the same grant given again is one finding, not one per copy', async () => {
+  const copy = [DEFINER('bump', 'id uuid'), 'revoke all on function public.bump(uuid) from public;', 'grant execute on function public.bump(uuid) to anon, authenticated;'];
+  assert.equal(await cts052([...copy, ...copy, ...copy]), 1);
+});
