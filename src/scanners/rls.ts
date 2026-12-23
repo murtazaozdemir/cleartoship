@@ -5,9 +5,10 @@ import {
 } from '../internal.js';
 // Not re-exported through internal.ts; sql.ts has no imports of its own, so
 // reaching it directly cannot introduce an initialisation-order cycle.
-import { blankSqlComments, readBalanced } from '../utils/sql.js';
+import { blankSqlComments } from '../utils/sql.js';
 import { policyName, migrationOrder, applyAlterPolicy, parsePolicyTail } from './rls-policies.js';
-import { FunctionLedger, arityOf, applyFunctionStatement, functionTargets } from './sql-functions.js';
+import { FunctionLedger, applyFunctionStatement, declareFunction, functionTargets } from './sql-functions.js';
+import { ViewLedger } from './rls-views.js';
 import { adjustForPath } from '../utils/paths.js';
 import type { Finding, ProjectContext, ScanResult, Scanner } from '../internal.js';
 import { existsSync } from 'node:fs';
@@ -563,10 +564,10 @@ function analyseProject(
 ): { findings: Finding[]; publicTables: number; policies: number } {
     const tables = new Map<string, Table>();
     const policies: Policy[] = [];
-    const definerFunctions = new Set<string>();
     const functionBodies = new Map<string, string>();
     // Function findings are judged after the replay, not during it.
     const fns = new FunctionLedger();
+    const views = new ViewLedger();
     const publicBuckets: { id: string; file: string; line: number }[] = [];
     const findings: Finding[] = [];
 
@@ -708,116 +709,23 @@ function analyseProject(
         // `is_org_member(org_id)` can be judged by what the helper checks.
         const fnDecl = new RegExp(`^create\\s+(?:or\\s+replace\\s+)?function\\s+(${QUALIFIED_NAME})`, 'i').exec(flat);
         if (fnDecl) {
-          const bare = normaliseTable(fnDecl[1]!).split('.').pop()!;
-          functionBodies.set(bare, flat.slice(fnDecl[0].length));
-        }
-
-        // SECURITY DEFINER functions without a pinned search_path. Recorded
-        // rather than reported: a later migration may replace or drop this.
-        if (/^create\s+(or\s+replace\s+)?function/i.test(flat) && /security\s+definer/i.test(flat)) {
-          const declared = new RegExp(`^create\\s+(?:or\\s+replace\\s+)?function\\s+(${QUALIFIED_NAME})`, 'i').exec(flat)?.[1];
-          if (declared) {
-            const name = normaliseTable(declared);
-            definerFunctions.add(name);
-            const open = flat.indexOf('(');
-            const argText = `(${(open === -1 ? null : readBalanced(flat, open)) ?? ''})`;
-            fns.declare({
-              name,
-              arity: arityOf(argText),
-              argText,
-              definer: true,
-              pinnedSearchPath: /set\s+search_path/i.test(flat),
-              file: relPath,
-              line: stmt.line,
-            });
-          }
-          continue;
+          const name = normaliseTable(fnDecl[1]!);
+          functionBodies.set(name.split('.').pop()!, flat.slice(fnDecl[0].length));
+          // Recorded rather than reported (a later migration may replace or drop it), and
+          // every definition, so an invoker replacement ends the definer state.
+          if (declareFunction(fns, flat, name, relPath, stmt.line)) continue;
         }
 
         // DROP FUNCTION / REVOKE undo what the ledger recorded.
         if (applyFunctionStatement(fns, flat)) continue;
 
-        // Views bypass the RLS of their base tables unless security_invoker is set.
-        const view = new RegExp(
-          `^create\\s+(?:or\\s+replace\\s+)?(materialized\\s+)?view\\s+(?:if\\s+not\\s+exists\\s+)?(${QUALIFIED_NAME})`,
-          'i',
-        ).exec(flat);
-        if (view) {
-          const materialized = Boolean(view[1]);
-          const name = normaliseTable(view[2]!);
-
-          // A view over auth.users republishes every account's email and, on
-          // older projects, the encrypted password, through the REST API.
-          if (name.startsWith('public.') && /\bauth\s*\.\s*users\b/i.test(flat)) {
-            findings.push({
-              id: 'CTS019',
-              severity: 'critical',
-              title: 'auth.users is republished through the public schema',
-              detail:
-                `${materialized ? 'Materialized view' : 'View'} \`${name}\` selects from \`auth.users\` ` +
-                'and lives in the schema PostgREST exposes. Supabase keeps that table out of the API ' +
-                'precisely because it holds every user’s email address, phone number and auth metadata; ' +
-                'a view over it hands all of that back to the API.',
-              fix:
-                `Drop the view, or move it to a private schema and expose only the columns you need ` +
-                'through a `security_invoker` view over your own `profiles` table.',
-              file: relPath,
-              line: stmt.line,
-              cwe: 'CWE-200: Exposure of Sensitive Information to an Unauthorized Actor',
-              owasp: 'A01:2025 - Broken Access Control',
-              meta: { view: name, materialized },
-            });
-            continue;
-          }
-
-          // Materialized views never consult the RLS of their base tables.
-          if (name.startsWith('public.') && materialized) {
-            findings.push({
-              id: 'CTS016',
-              severity: 'high',
-              title: 'Materialized view is exposed over the Data API',
-              detail:
-                `Materialized view \`${name}\` is in the public schema. Materialized views hold their ` +
-                'own copy of the data and never evaluate the Row Level Security policies of the tables ' +
-                'they were built from, so every row in the snapshot is readable by anyone who can reach ' +
-                'the API.',
-              fix:
-                'Move the materialized view into a private schema and expose a filtered, ' +
-                '`security_invoker` view over it, or revoke SELECT from `anon` and `authenticated`.',
-              file: relPath,
-              line: stmt.line,
-              cwe: 'CWE-863: Incorrect Authorization',
-              owasp: 'A01:2025 - Broken Access Control',
-              meta: { view: name, materialized: true },
-            });
-            continue;
-          }
-
-          if (name.startsWith('public.') && !/security_invoker\s*=\s*(on|true)/i.test(flat)) {
-            findings.push({
-              id: 'CTS016',
-              severity: 'medium',
-              title: 'API-exposed view runs with definer rights',
-              detail:
-                `View \`${name}\` is in the public schema, so PostgREST exposes it over the REST API. ` +
-                'Without `security_invoker`, it queries its base tables as the view owner and the ' +
-                'caller-side RLS policies on those tables are not applied.',
-              fix:
-                "Recreate the view with `WITH (security_invoker = on)`, or move it out of the `public` " +
-                'schema so it is not exposed through the API.',
-              file: relPath,
-              line: stmt.line,
-              cwe: 'CWE-863: Incorrect Authorization',
-              owasp: 'A01:2025 - Broken Access Control',
-            });
-          }
-          continue;
-        }
+        // Views: recorded and judged after the replay, like functions (`rls-views.ts`).
+        if (views.apply(flat, relPath, stmt.line)) continue;
       }
     }
 
     // Pass 2: judge the resulting schema.
-    findings.push(...fns.findings());
+    findings.push(...fns.findings(), ...views.findings());
     const callerFns = classifyFunctions(functionBodies);
     /** `table|command|policy` for each gate policy CTS014 reported, so CTS050 does not repeat it. */
     const gateLeaks = new Set<string>();

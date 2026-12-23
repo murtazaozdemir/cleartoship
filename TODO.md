@@ -1590,10 +1590,17 @@ Locally the same 9 sandbox-only `.env` failures throughout.
       same anon grant three times (the migration exists in three copies), which is what made the
       merge necessary; after it, the one finding the old build gave, at the same line.
   13. FP/FN — `ALTER TABLE … RENAME TO` / `SET SCHEMA` not modelled.
-  14. FP — CTS015/CTS052: `ALTER FUNCTION … SET search_path` and a later `security invoker`
-      replacement don't clear the old definer state; `set search_path` inside the body counts as pinned (FN).
-  15. FP — CTS016 judges a view at creation, never after the replay (`alter view … set`, drop,
-      replace); bare `with (security_invoker)` not accepted.
+  14. ~~FP — CTS015/CTS052: `ALTER FUNCTION … SET search_path` and an invoker replacement don't
+      clear the definer state; `set search_path` inside the body counts as pinned~~ **Fixed
+      2026-12-23** (`declareFunction`, `applyAlterFunction`, `functionHeader`): every CREATE
+      FUNCTION is recorded, definer or not; ALTER FUNCTION's SET/RESET search_path, SECURITY,
+      RENAME TO and SET SCHEMA are applied (a rename carries its grants); attributes are read with
+      the body and string literals blanked.
+  15. ~~FP — CTS016 judges a view at creation, never after the replay~~ **Fixed 2026-12-23**
+      (`rls-views.ts`, a view ledger like the function one): CREATE/REPLACE, DROP (lists,
+      CASCADE), ALTER VIEW SET/RESET (security_invoker), RENAME TO and SET SCHEMA; bare
+      `security_invoker` is true, and only the options before `AS` are read. Corpus for 14–15:
+      71 projects, no medium-or-higher finding added or lost. rls.ts shrank 1219 → 1121.
   16. ~~FP critical — `DROP POLICY` case-sensitive on unquoted names~~ **Fixed 2026-12-23**
       (`policyName`: quoted keeps case, unquoted folds).
   17. Smaller: only schema `public` checked (exposed schemas in `config.toml` ignored); CTS017

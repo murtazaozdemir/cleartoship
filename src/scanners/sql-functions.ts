@@ -185,6 +185,23 @@ export class FunctionLedger {
     this.grants = this.grants.filter((g) => !(g.name === name && (g.arity === null || g.arity === arity)));
   }
 
+  /** `ALTER FUNCTION`: change what a surviving definition says about itself. */
+  alter(t: FunctionTarget, patch: { definer?: boolean; pinnedSearchPath?: boolean; renameTo?: string }): void {
+    for (const [k, d] of [...this.defs]) {
+      if (d.name !== t.name || (t.arity !== null && d.arity !== t.arity)) continue;
+      const next = { ...d, ...(patch.definer === undefined ? {} : { definer: patch.definer }) };
+      if (patch.pinnedSearchPath !== undefined) next.pinnedSearchPath = patch.pinnedSearchPath;
+      if (patch.renameTo) {
+        this.defs.delete(k);
+        next.name = patch.renameTo;
+        this.defs.set(key(next.name, next.arity), next);
+        for (const g of this.grants) if (g.name === d.name && (g.arity === null || g.arity === d.arity)) g.name = next.name;
+      } else {
+        this.defs.set(k, next);
+      }
+    }
+  }
+
   private dropUnambiguous(k: string): boolean {
     return (this.seen.get(k)?.size ?? 0) <= 1;
   }
@@ -297,6 +314,69 @@ export function roleList(text: string): string[] {
 }
 
 /**
+ * A function statement with its body and string literals blanked, so that what the body
+ * does is not read as what the function is. `set search_path` run *inside* the body was
+ * taken for a pinned search path, and the words `security definer` in a comment or string
+ * for the attribute. Dollar quotes are matched by search, not by a backreference pattern.
+ */
+export function functionHeader(flat: string): string {
+  let out = '';
+  let i = 0;
+  while (i < flat.length) {
+    const c = flat[i]!;
+    const tag = c === '$' ? /^\$[A-Za-z_]*\$/.exec(flat.slice(i, i + 64))?.[0] : undefined;
+    if (tag) {
+      const end = flat.indexOf(tag, i + tag.length);
+      out += ' $$ ';
+      i = end === -1 ? flat.length : end + tag.length;
+    } else if (c === "'") {
+      let j = i + 1;
+      while (j < flat.length && !(flat[j] === "'" && flat[j + 1] !== "'")) j += flat[j] === "'" ? 2 : 1;
+      out += "''";
+      i = j + 1;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+/**
+ * Record any `CREATE [OR REPLACE] FUNCTION`, definer or not: replacing a definer function
+ * with an invoker one ends the definer state, and recording only definer definitions left
+ * the old one standing. Returns whether the surviving definition is a definer.
+ */
+export function declareFunction(fns: FunctionLedger, flat: string, name: string, file: string, line: number): boolean {
+  const header = functionHeader(flat);
+  const open = flat.indexOf('(');
+  const argText = `(${(open === -1 ? null : readBalanced(flat, open)) ?? ''})`;
+  const definer = /\bsecurity\s+definer\b/i.test(header);
+  fns.declare({ name, arity: arityOf(argText), argText, definer, pinnedSearchPath: /\bset\s+search_path\b/i.test(header), file, line });
+  return definer;
+}
+
+/** `ALTER FUNCTION name[(args)] SET search_path … | RESET … | SECURITY … | RENAME TO …`. */
+function applyAlterFunction(fns: FunctionLedger, flat: string): boolean {
+  const head = /^alter\s+(?:function|procedure|routine)\s+/i.exec(flat);
+  if (!head) return false;
+  const [target] = functionTargets('function ' + flat.slice(head[0].length)) ?? [];
+  if (!target) return false;
+  const rest = functionHeader(flat.slice(head[0].length));
+  const security = /\bsecurity\s+(definer|invoker)\b/i.exec(rest)?.[1]?.toLowerCase();
+  const pinned = /\bset\s+search_path\b/i.test(rest) ? true : /\breset\s+(?:search_path|all)\b/i.test(rest) ? false : undefined;
+  const renamed = new RegExp(`\\brename\\s+to\\s+(${QUALIFIED_NAME})`, 'i').exec(rest)?.[1];
+  const schema = new RegExp(`\\bset\\s+schema\\s+(${QUALIFIED_NAME})`, 'i').exec(rest)?.[1];
+  const renameTo = renamed
+    ? `${target.name.split('.')[0]}.${normaliseTable(renamed).split('.').pop()}`
+    : schema
+      ? `${normaliseTable(schema + '.x').split('.')[0]}.${target.name.split('.').pop()}`
+      : undefined;
+  fns.alter(target, { definer: security === undefined ? undefined : security === 'definer', pinnedSearchPath: pinned, renameTo });
+  return true;
+}
+
+/**
  * Apply a `DROP FUNCTION` or `REVOKE … ON FUNCTION` to the ledger.
  *
  * Returns true when the statement was one of those, so the caller's replay loop
@@ -307,6 +387,7 @@ export function roleList(text: string): string[] {
  * never was.
  */
 export function applyFunctionStatement(fns: FunctionLedger, flat: string): boolean {
+  if (applyAlterFunction(fns, flat)) return true;
   const drop = DROP_FUNCTION.exec(flat);
   if (drop) {
     fns.drop(normaliseTable(drop[1]!), arityOf(drop[2] ?? '()'));

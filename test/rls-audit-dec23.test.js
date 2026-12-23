@@ -161,3 +161,49 @@ test('CTS052: the same grant given again is one finding, not one per copy', asyn
   const copy = [DEFINER('bump', 'id uuid'), 'revoke all on function public.bump(uuid) from public;', 'grant execute on function public.bump(uuid) to anon, authenticated;'];
   assert.equal(await cts052([...copy, ...copy, ...copy]), 1);
 });
+
+// --- item 14: the definer state after the series, not at the first CREATE ---------
+const cts015 = async (sql) => (await rls({ '0001_f.sql': sql.join('\n') })).filter((f) => f.startsWith('CTS015')).length;
+const UNPINNED = (name, body = 'select 1') => `create or replace function public.${name}() returns void language plpgsql security definer as $$ begin ${body}; end $$;`;
+
+test('CTS015/CTS052: ALTER FUNCTION and an invoker replacement change the definer state (item 14)', async () => {
+  assert.equal(await cts015([UNPINNED('f')]), 1);
+  assert.equal(await cts015([UNPINNED('f'), "alter function public.f() set search_path = '';"]), 0);
+  assert.equal(await cts015([UNPINNED('f'), "alter function public.f() set search_path = '';", 'alter function public.f() reset search_path;']), 1);
+  // Replaced by an invoker function: no longer a definer at all.
+  const invoker = 'create or replace function public.f() returns void language sql security invoker as $$ select 1 $$;';
+  assert.equal(await cts015([UNPINNED('f'), invoker]), 0);
+  assert.equal(await cts052([UNPINNED('f'), 'grant execute on function public.f() to anon;', invoker]), 0);
+  assert.equal(await cts052([invoker, 'grant execute on function public.f() to anon;', 'alter function public.f() security definer;']), 1);
+  // Renamed: the grant and the definition move together.
+  assert.equal(await cts052([UNPINNED('f'), 'grant execute on function public.f() to anon;', 'alter function public.f() rename to g;']), 1);
+});
+
+test('CTS015: set search_path run inside the body is not a pinned search path (item 14)', async () => {
+  assert.equal(await cts015([UNPINNED('f', "perform set_config('search_path', 'public', true); set search_path = public")]), 1);
+  assert.equal(await cts015(["create function public.f() returns void language sql security definer set search_path = '' as $$ select 1 $$;"]), 0);
+  // The words in a string or the body are not the attribute.
+  assert.equal(await cts015(["create function public.f() returns text language sql as $$ select 'security definer' $$;"]), 0);
+});
+
+// --- item 15: a view's state after the series, not at its CREATE ---------------
+const cts016 = async (sql) => (await rls({ '0001_v.sql': sql.join('\n') })).filter((f) => f.startsWith('CTS016') || f.startsWith('CTS019'));
+const VIEW = 'create view public.v as select id from public.notes;';
+
+test('CTS016: ALTER VIEW, DROP and a replacement are applied before a view is judged (item 15)', async () => {
+  assert.deepEqual(await cts016([VIEW]), ['CTS016:medium']);
+  assert.deepEqual(await cts016([VIEW, 'alter view public.v set (security_invoker = on);']), []);
+  assert.deepEqual(await cts016([VIEW, 'alter view public.v set (security_invoker = on);', 'alter view public.v reset (security_invoker);']), ['CTS016:medium']);
+  assert.deepEqual(await cts016([VIEW, 'drop view if exists public.v cascade;']), []);
+  assert.deepEqual(await cts016([VIEW, 'create or replace view public.v with (security_invoker = true) as select id from public.notes;']), []);
+  assert.deepEqual(await cts016([VIEW, 'alter view public.v set schema private;']), []);
+  // Bare `security_invoker` is true in Postgres; `= off` is not.
+  assert.deepEqual(await cts016(['create view public.v with (security_invoker) as select 1;']), []);
+  assert.deepEqual(await cts016(['create view public.v with (security_invoker = off) as select 1;']), ['CTS016:medium']);
+  // The word in the query is not the option.
+  assert.deepEqual(await cts016(["create view public.v as select 'security_invoker = on' as x;"]), ['CTS016:medium']);
+  // Materialized and auth.users views keep their findings until dropped.
+  assert.deepEqual(await cts016(['create materialized view public.m as select 1;']), ['CTS016:high']);
+  assert.deepEqual(await cts016(['create materialized view public.m as select 1;', 'drop materialized view public.m;']), []);
+  assert.deepEqual(await cts016(['create view public.u as select email from auth.users;']), ['CTS019:critical']);
+});
