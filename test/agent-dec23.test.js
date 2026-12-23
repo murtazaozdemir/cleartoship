@@ -70,3 +70,56 @@ test('VG010: a LIKE pattern in a constant query is not Python % formatting (item
   });
   assert.deepEqual(got.sort(), ['app/fmt.py:2', 'app/fmt2.py:2', 'lib/concat.ts:1']);
 });
+
+// --- items 32-33: CTS084 sinks, and what counts as an action in a tool ----------
+async function cts084(lines) {
+  const dir = mkdtempSync(join(tmpdir(), 'cts-084-dec23-'));
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { ai: '4.0.0' } }));
+  mkdirSync(join(dir, 'lib'));
+  writeFileSync(join(dir, 'lib/run.ts'), ["import { generateText } from 'ai'", 'export async function go(prompt: string) {', "  const { text } = await generateText({ model: 'x', prompt })", ...lines, '}'].join('\n'));
+  const r = await scan({ root: dir, offline: true, noCommunity: true });
+  return r.findings.filter((f) => f.id === 'CTS084').map((f) => `${f.severity} ${f.meta?.sink}`);
+}
+
+test('CTS084: an argv call runs no shell; the program it runs, or shell: true, still counts (item 32)', async () => {
+  const cp = "  const { spawn, execFile } = require('child_process')";
+  assert.deepEqual(await cts084([cp, "  spawn('grep', ['-r', text, '.'])"]), []);
+  assert.deepEqual(await cts084([cp, "  execFile('git', ['log', text])"]), []);
+  assert.deepEqual(await cts084([cp, '  spawn(text, [])']), ['critical spawn']);
+  assert.deepEqual(await cts084([cp, "  spawn('sh', ['-c', text], { shell: true })"]), ['critical spawn']);
+});
+
+test('CTS084: aliases, promisify, JSON.parse, bare Function and database drivers (item 33)', async () => {
+  assert.deepEqual(await cts084(["  const proc = require('node:child_process')", '  proc.exec(text)']), ['critical proc.exec']);
+  assert.deepEqual(await cts084(["  const { exec } = require('child_process')", "  const run = require('util').promisify(exec)", '  await run(text)']), ['critical run']);
+  assert.deepEqual(await cts084(['  const plan = JSON.parse(text)', '  eval(plan.code)']), ['critical eval']);
+  assert.deepEqual(await cts084(['  Function(text)()']), ['critical Function']);
+  assert.deepEqual(await cts084(['  await pool.query(text)']), ['critical pool.query']);
+  assert.deepEqual(await cts084(['  await env.DB.prepare(text).run()']), ['critical env.DB.prepare']);
+  // The safe shapes: the answer bound as a value, and a regex's exec.
+  assert.deepEqual(await cts084(["  await pool.query('select * from docs where title = $1', [text])"]), []);
+  assert.deepEqual(await cts084(['  /x/.exec(text)', '  new RegExp("a").exec(text)']), []);
+});
+
+test('CTS083: a text message, a chat post and a remote DELETE are actions too (item 33)', async () => {
+  const agent = (setup, body) =>
+    cts083(['  notify: tool({', "    description: 'Contact the customer', parameters: z.object({ to: z.string(), body: z.string() }),", `    execute: async ({ to, body }) => { ${setup} ${body} },`, '  }),'].join('\n'));
+  assert.equal(await agent("const client = twilio(process.env.SID, process.env.TOKEN);", 'await client.messages.create({ to, body, from: "+1" })'), 1);
+  assert.equal(await agent('const slack = new WebClient(process.env.SLACK);', "await slack.chat.postMessage({ channel: to, text: body })"), 1);
+  assert.equal(await agent('', "await fetch('https://api.example.com/items/' + to, { method: 'DELETE' })"), 1);
+  // Not actions: a model call, and a GET.
+  assert.equal(await agent('', "await anthropic.messages.create({ model: 'x', max_tokens: 10, messages: [] })"), 0);
+  assert.equal(await agent('', "await fetch('https://api.example.com/items/' + to)"), 0);
+});
+
+test('Python agent code is reported as not covered by the agent rules (item 34)', async () => {
+  const run = async (files) => {
+    const dir = mkdtempSync(join(tmpdir(), 'cts-034-dec23-'));
+    for (const [p, c] of Object.entries(files)) writeFileSync(join(dir, p), c);
+    return scan({ root: dir, offline: true, noCommunity: true });
+  };
+  const py = await run({ 'requirements.txt': 'openai==1.50.0\n', 'agent.py': 'from openai import OpenAI\nclient = OpenAI()\n' });
+  assert.ok(py.warnings.some((w) => /Python file using an LLM SDK/.test(w)), py.warnings.join('\n'));
+  const plain = await run({ 'requirements.txt': 'requests==2.32.0\n', 'app.py': 'import requests\n' });
+  assert.ok(!plain.warnings.some((w) => /LLM SDK/.test(w)));
+});

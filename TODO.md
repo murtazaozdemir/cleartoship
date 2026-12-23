@@ -1532,6 +1532,10 @@ comment, a named path outside the root is not read, three vacuous "clear"s are n
 more, and SARIF URIs are URIs. One slip on the way: a test-file filter that matched nothing left
 `node --test` with no arguments, and it began running third-party test files under the gitignored
 `_reference/` before it was stopped; it wrote nothing (checked), and the filters use `xargs` now.
+Agent rules (32–34): argv `spawn`/`execFile` no longer read as a shell, while the program they
+run still counts; model taint survives `JSON.parse`; database drivers, `child_process` aliases,
+`promisify(exec)` and bare `Function()` are sinks; texts, chat posts and remote DELETEs are
+actions a tool cannot take back. The Python gap (34) is now stated, not closed.
 Locally the same 9 sandbox-only `.env` failures throughout.
 
 ## Open
@@ -1686,11 +1690,21 @@ Locally the same 9 sandbox-only `.env` failures throughout.
       read for a gate, and neither are the execute function's parameters or reads off them
       (`args.confirm`) — the model fills those in. A gate the code calls (`requireHumanApproval`,
       `confirmWithOperator`) still stands the rule down. Corpus: 71 projects, no change.
-  32. FP critical — CTS084 calls `spawn('x', [modelOutput])` shell injection; reuse `shellIsInvolved`.
-  33. FN — CTS084 loses taint through `JSON.parse(…)`; ordinary DB drivers (`pool.query`,
-      `DB.prepare`) aren't SQL sinks; `promisify(exec)`, `require('child_process')` aliases, bare
-      `Function(…)` missed; non-email senders (SMS, chat, `fetch` DELETE) not side effects.
-  34. FN — agent rules don't run on Python at all (`applies` is JS/TS only); not documented.
+  32. ~~FP critical — CTS084 calls `spawn('x', [modelOutput])` shell injection~~ **Fixed 2026-12-23**
+      (`agent-sinks.ts`): each sink says which arguments matter. An argv call (`spawn`, `execFile`,
+      `fork`) counts on the program it runs, or on every argument with `shell: true`.
+  33. ~~FN — CTS084 loses taint through `JSON.parse`; DB drivers aren't SQL sinks; `promisify(exec)`,
+      `require('child_process')` aliases, bare `Function(…)` missed; non-email senders not side
+      effects~~ **Fixed 2026-12-23**: `JSON.parse` and other pass-throughs carry the answer; a
+      database handle's `query`/`execute`/`prepare`/`exec`/`raw`/`unsafe` is a sink on its SQL text
+      only (`pool.query(sql, [answer])` stays clean); `child_process` aliases, destructured names
+      and `promisify` are resolved; `Function(…)` is a sink; CTS083 counts a Twilio text, a Slack
+      post, `fetch(…, { method: 'DELETE' })` and `axios.delete` (a model call's
+      `anthropic.messages.create` does not).
+  34. ~~FN — agent rules don't run on Python at all; not documented~~ **Made visible 2026-12-23**,
+      not fixed: the README says CTS080–085 read JS/TS only, and a scan that finds Python importing
+      an LLM SDK says so in a warning and in the check's note. Python rules themselves remain open.
+      Corpus for 32–34: 71 projects, no medium-or-higher change.
   35. ★ VG010 — the 72-of-104 critical false positives are overwhelmingly Python: every guard credit
       (params argument, `?`/`%s` placeholder, `'?'` builder) is backtick-only. Plus a pattern bug —
       the `%` branch opens on `"` and closes on the SQL `'`, so `LIKE '%…%'` with no interpolation is a

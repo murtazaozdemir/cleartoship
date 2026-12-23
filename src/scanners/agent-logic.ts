@@ -4,6 +4,7 @@ import {
   traverse, Suppressions, emptyResult, OWASP_LLM,
 } from '../internal.js';
 import { hasApprovalGate } from './agent-gate.js';
+import { childProcessNames, outputSink, PASS_THROUGH, remoteEffect, senderClients } from './agent-sinks.js';
 import type { Finding, ProjectContext, ScanResult, Scanner, Severity } from '../internal.js';
 
 /**
@@ -159,17 +160,6 @@ const IRREVERSIBLE: [{ test(name: string): boolean }, string][] = [
   ],
 ];
 
-/** Sinks where a model's answer stops being text and starts being behaviour. */
-const OUTPUT_SINKS: [RegExp, string, Severity][] = [
-  [/^eval$/, 'evaluated as code', 'critical'],
-  [
-    /^(exec|execSync|execFile|execFileSync|spawn|spawnSync)$|^(child_process|cp|shell)\.(exec|execSync|execFile|spawn|spawnSync)$/,
-    'run as a shell command',
-    'critical',
-  ],
-  [/(^|\.)\$(execute|query)RawUnsafe$/, 'concatenated into raw SQL', 'critical'],
-];
-
 /** Answers a model is asked to give when it is being used as a guard. */
 const DECISION_WORD =
   /^(yes|no|true|false|allow|allowed|deny|denied|safe|unsafe|approved|rejected|authorized|authorised|admin|ok|okay|pass|fail|valid|invalid|clean|abusive|spam)$/i;
@@ -212,7 +202,8 @@ function fromModel(node: any, bindings: Set<string>): boolean {
       case 'CallExpression':
       case 'OptionalCallExpression':
         if (matchesModelCall(calleeName(cur.callee))) return true;
-        cur = cur.callee;
+        // `JSON.parse(res.text)` is still the model's answer.
+        cur = PASS_THROUGH.test(calleeName(cur.callee)) && cur.arguments?.[0] ? cur.arguments[0] : cur.callee;
         continue;
       case 'Identifier':
         return bindings.has(cur.name);
@@ -407,7 +398,7 @@ function optionKeysOf(args: any[], path: any): string[] | null {
 }
 
 /** Does this function body take an action that cannot be undone? */
-function irreversibleAction(body: any): { name: string; kind: string; line: number } | null {
+function irreversibleAction(body: any, senders: Map<string, 'sms' | 'chat'> = new Map()): { name: string; kind: string; line: number } | null {
   let hit: { name: string; kind: string; line: number } | null = null;
   const seen = new Set<any>();
   const walk = (n: any, depth: number): void => {
@@ -426,6 +417,8 @@ function irreversibleAction(body: any): { name: string; kind: string; line: numb
           return;
         }
       }
+      const remote = remoteEffect(n, full, senders);
+      if (remote) return void (hit = { name: full, kind: remote, line: n.loc?.start.line ?? 0 });
     }
     for (const key of Object.keys(n)) {
       if (key === 'loc' || key === 'start' || key === 'end' || key === 'range' || key === 'extra') continue;
@@ -441,9 +434,8 @@ export const agentLogicScanner: Scanner = {
   name: 'LLM & agent risk (prompt injection, excessive agency, output handling)',
 
   applies(ctx: ProjectContext) {
-    // Unlike the free logic scanner, none of these rules ever touch Python —
-    // only JS/TS files carry the SDK calls and tool registrations they look for.
-    return ctx.files.some((f) => isScript(f));
+    // The rules read JS/TS only; a Python-only project still runs this, to say so.
+    return ctx.files.some((f) => isScript(f) || f.endsWith('.py'));
   },
 
   async run(ctx: ProjectContext): Promise<ScanResult> {
@@ -483,11 +475,12 @@ export const agentLogicScanner: Scanner = {
       // once, up front, so the three rules below can ask the only question that
       // makes them precise: did this value come out of a model at all?
       const modelBindings = collectModelBindings(ast);
+      const [cpNames, senders] = [childProcessNames(ast), senderClients(ast)];
       const reportedAgency = new Set<number>();
       const reportedDecision = new Set<number>();
 
       const reportExcessiveAgency = (scope: any, body: any, name: string, fallback: number): void => {
-        const action = irreversibleAction(body);
+        const action = irreversibleAction(body, senders);
         if (!action) return;
         if (hasApprovalGate(scope)) return;
         const line = action.line || fallback;
@@ -689,9 +682,10 @@ export const agentLogicScanner: Scanner = {
           }
 
           // --- LLM10: a model's answer reaching a sink that runs it ---
-          for (const [pattern, effect, severity] of OUTPUT_SINKS) {
-            if (!pattern.test(full)) continue;
-            for (const arg of node.arguments ?? []) {
+          const sink = outputSink(full, node, cpNames);
+          if (sink) {
+            const { effect, severity } = sink;
+            for (const arg of sink.args) {
               const binding = referencesModel(arg, modelBindings);
               if (!binding) continue;
               push({
@@ -719,7 +713,6 @@ export const agentLogicScanner: Scanner = {
               });
               break;
             }
-            break;
           }
         },
 
@@ -884,9 +877,13 @@ export const agentLogicScanner: Scanner = {
       result.incomplete!.push(`The LLM and agent checks could not finish ${f}.`);
     }
 
+    const pyAgents = ctx.files.filter((f) => f.endsWith('.py') && /^\s*(?:from|import)\s+(openai|anthropic|langchain\w*|llama_index|litellm|google\.generativeai)\b/m.test(read(f) ?? '')).length;
+    const py = `${pyAgents} Python file${pyAgents === 1 ? '' : 's'} using an LLM SDK`;
+    if (pyAgents > 0) result.warnings.push(`${py}: the LLM & agent rules (CTS080–085) read JS/TS only, so not checked by them.`);
     result.checks.push({
       label: `LLM & agent risk (${analysed} file${analysed === 1 ? '' : 's'})`,
       passed: !result.findings.some((f) => f.severity === 'critical' || f.severity === 'high'),
+      ...(pyAgents > 0 ? { note: `JavaScript/TypeScript only; ${py} not checked` } : {}),
     });
     return result;
   },

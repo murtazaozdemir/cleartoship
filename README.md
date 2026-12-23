@@ -191,6 +191,10 @@ reaches a manifest.
 | **CTS084** | critical/high | The model's own answer traced into a sink that *runs* it: `eval`, `new Function`, a shell, raw SQL, `innerHTML`, `dangerouslySetInnerHTML` (LLM10) |
 | **CTS085** | high | A branch or a check that turns on what the model returned — the guess decides access (LLM07) |
 
+CTS080–CTS085 read JavaScript and TypeScript only. Agent code in Python (`openai`, `anthropic`,
+`langchain` and the rest) is not checked by them; when a scan finds Python that imports one of
+those SDKs, the report says so rather than passing it silently.
+
 **Logging, error-handling & deserialization** — the detectable slices of A08/A09/A10
 
 | Rule | Severity | What it catches |

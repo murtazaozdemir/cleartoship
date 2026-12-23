@@ -63,7 +63,7 @@
 1048 src/scanners/auth-helpers.ts
 1022 src/scanners/dependencies.ts
 986 src/scanners/community-guards.ts
-893 src/scanners/agent-logic.ts
+890 src/scanners/agent-logic.ts
 809 src/scanners/secrets.ts
 757 src/utils/gitignore.ts
 615 src/utils/files.ts
