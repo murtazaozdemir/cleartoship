@@ -21,7 +21,9 @@ export function blankSqlComments(source: string): string {
   let out = source;
   for (const span of lexSpans(source, SQL_COMMENTS)) {
     if (span.kind !== 'comment') continue;
-    out = out.slice(0, span.start) + ' '.repeat(span.end - span.start) + out.slice(span.end);
+    // Span ends are inclusive (see `spanAt`); treated as exclusive, the last
+    // character of every comment was left behind.
+    out = out.slice(0, span.start) + ' '.repeat(span.end - span.start + 1) + out.slice(span.end + 1);
   }
   return out;
 }
@@ -65,20 +67,42 @@ export function splitStatements(source: string): SqlStatement[] {
       continue;
     }
     if (ch === '/' && next === '*') {
+      // Postgres block comments nest. Stopping at the first `*/` left the rest
+      // of `/* a /* b */ c */` as the start of the next statement, so the
+      // `^create …` it began with never matched and the table went unseen.
+      let depth = 1;
       i += 2;
-      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
-        if (source[i] === '\n') line++;
-        i++;
+      while (i < source.length && depth > 0) {
+        if (source[i] === '/' && source[i + 1] === '*') {
+          depth++;
+          i += 2;
+        } else if (source[i] === '*' && source[i + 1] === '/') {
+          depth--;
+          i += 2;
+        } else {
+          if (source[i] === '\n') line++;
+          i++;
+        }
       }
-      i += 2;
       continue;
     }
     if (ch === "'" || ch === '"') {
       const quote = ch;
+      // `E'…'` is the one string form where a backslash escapes: `E'it\'s'`
+      // closes at the last quote, not the middle one. Read as a plain string it
+      // closed early, the next quote opened a string that swallowed every
+      // statement after it, and the file was reported as having no tables.
+      const escapes = quote === "'" && /[Ee]/.test(source[i - 1] ?? '') && !/[A-Za-z0-9_$]/.test(source[i - 2] ?? '');
       emit(ch);
       i++;
       while (i < source.length) {
         if (source[i] === '\n') line++;
+        if (escapes && source[i] === '\\' && i + 1 < source.length) {
+          if (source[i + 1] === '\n') line++;
+          emit(source[i]! + source[i + 1]!);
+          i += 2;
+          continue;
+        }
         if (source[i] === quote) {
           if (source[i + 1] === quote) {
             emit(quote + quote);

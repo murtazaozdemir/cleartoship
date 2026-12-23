@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 
 import { scan } from '../dist/index.js';
-import { pemBlockIsPlaceholder } from '../dist/scanners/secrets.js';
+import { pemBlockIsPlaceholder } from '../dist/scanners/secret-values.js';
 
 // Until 2026-12-23 no private key was ever reported: the placeholder test's
 // "same character five times running" matched the `-----` of the armour, so

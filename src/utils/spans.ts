@@ -34,6 +34,8 @@ export interface CommentStyle {
    * as code and a vendored rule fired on a sentence.
    */
   regex?: boolean;
+  /** `/* … *\/` blocks nest, as they do in SQL (and not in C-family languages). */
+  nestedBlocks?: boolean;
 }
 
 export function commentStyleFor(languages: readonly string[]): CommentStyle {
@@ -55,6 +57,7 @@ export function commentStyleFor(languages: readonly string[]): CommentStyle {
       has('dockerfile'),
     dashes: has('sql'),
     regex: has('javascript') || has('typescript'),
+    nestedBlocks: has('sql'),
   };
 }
 
@@ -101,7 +104,19 @@ export function lexSpans(source: string, style: CommentStyle): Span[] {
     }
 
     if (style.slashes && two === '/*') {
-      const end = source.indexOf('*/', i + 2);
+      let end = -1;
+      if (style.nestedBlocks) {
+        let depth = 1;
+        for (let j = i + 2; j < source.length - 1; j++) {
+          if (source[j] === '/' && source[j + 1] === '*') { depth++; j++; }
+          else if (source[j] === '*' && source[j + 1] === '/') {
+            if (--depth === 0) { end = j; break; }
+            j++;
+          }
+        }
+      } else {
+        end = source.indexOf('*/', i + 2);
+      }
       const close = end === -1 ? source.length - 1 : end + 1;
       spans.push({ start: i, end: close, kind: 'comment' });
       i = close;

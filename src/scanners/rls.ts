@@ -5,7 +5,8 @@ import {
 } from '../internal.js';
 // Not re-exported through internal.ts; sql.ts has no imports of its own, so
 // reaching it directly cannot introduce an initialisation-order cycle.
-import { readBalanced, blankSqlComments } from '../utils/sql.js';
+import { blankSqlComments } from '../utils/sql.js';
+import { policyName, migrationOrder, applyAlterPolicy, parsePolicyTail } from './rls-policies.js';
 import { FunctionLedger, arityOf, applyFunctionStatement } from './sql-functions.js';
 import { adjustForPath } from '../utils/paths.js';
 import type { Finding, ProjectContext, ScanResult, Scanner } from '../internal.js';
@@ -336,32 +337,6 @@ function parseColumns(body: string): string[] {
  * USING / WITH CHECK — is searched for them, so a string literal inside a
  * predicate cannot be either.
  */
-function parsePolicyTail(tail: string): Pick<Policy, 'command' | 'roles' | 'permissive' | 'using' | 'withCheck'> {
-  const bodyStart = /\busing\s*\(|\bwith\s+check\s*\(/i.exec(tail);
-  const header = bodyStart ? tail.slice(0, bodyStart.index) : tail;
-  const body = bodyStart ? tail.slice(bodyStart.index) : '';
-
-  const permissive = !/^\s*as\s+restrictive\b/i.test(header);
-  const command = /\bfor\s+(all|select|insert|update|delete)\b/i.exec(header)?.[1]?.toUpperCase() ?? 'ALL';
-  const toClause = /\bto\s+(.+?)\s*$/i.exec(header)?.[1];
-  const roles = toClause
-    ? toClause.split(',').map((r) => r.trim().replace(/^"(.*)"$/, '$1').toLowerCase()).filter(Boolean)
-    : ['public'];
-
-  let using: string | null = null;
-  let withCheck: string | null = null;
-  let rest = body;
-  const usingKw = /^\s*using\s*(?=\()/i.exec(rest);
-  if (usingKw) {
-    const open = usingKw[0].length;
-    using = readBalanced(rest, open);
-    if (using !== null) rest = rest.slice(open + using.length + 2);
-  }
-  const checkKw = /^\s*with\s+check\s*(?=\()/i.exec(rest);
-  if (checkKw) withCheck = readBalanced(rest, checkKw[0].length);
-  return { command, roles, permissive, using, withCheck };
-}
-
 /** True when a policy admits nobody but the service role. */
 function serviceRoleOnly(p: Policy): boolean {
   if (p.roles.length > 0 && p.roles.every((r) => r === 'service_role')) return true;
@@ -526,7 +501,7 @@ export const rlsScanner: Scanner = {
     let publicTableCount = 0;
     let policyCount = 0;
 
-    const sqlFiles = [...postgresSqlFiles(ctx)].sort();
+    const sqlFiles = [...postgresSqlFiles(ctx)].sort(migrationOrder);
     for (const projectFiles of partitionIntoProjects(sqlFiles, ctx.root).values()) {
       const project = analyseProject(ctx, projectFiles, sources, suppressors);
       findings.push(...project.findings);
@@ -632,7 +607,7 @@ function analyseProject(
         }
 
         const alter = new RegExp(
-          `^alter\\s+table\\s+(?:only\\s+)?(?:if\\s+exists\\s+)?(${QUALIFIED_NAME})\\s+(enable|disable|force|no\\s+force)\\s+row\\s+level\\s+security`,
+          `^alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:only\\s+)?(?:if\\s+exists\\s+)?(${QUALIFIED_NAME})\\s+(enable|disable|force|no\\s+force)\\s+row\\s+level\\s+security`,
           'i',
         ).exec(flat);
         if (alter) {
@@ -663,7 +638,7 @@ function analyseProject(
         if (policy) {
           const parsed = parsePolicyTail(flat.slice(policy[0].length));
           policies.push({
-            name: policy[1]!.replace(/^"(.*)"$/, '$1'),
+            name: policyName(policy[1]!),
             table: normaliseTable(policy[2]!),
             file: relPath,
             line: stmt.line,
@@ -677,7 +652,7 @@ function analyseProject(
           'i',
         ).exec(flat);
         if (dropPolicy) {
-          const pname = dropPolicy[1]!.replace(/^"(.*)"$/, '$1');
+          const pname = policyName(dropPolicy[1]!);
           const ptable = normaliseTable(dropPolicy[2]!);
           for (let k = policies.length - 1; k >= 0; k--) {
             if (policies[k]!.name === pname && policies[k]!.table === ptable) policies.splice(k, 1);
@@ -685,6 +660,7 @@ function analyseProject(
           continue;
         }
 
+        if (applyAlterPolicy(flat, policies, relPath, stmt.line)) continue;
         // GRANT write privileges directly to the anonymous role.
         const grant = /^grant\s+(.+?)\s+on\s+(.+?)\s+to\s+([a-z_",\s]+)/i.exec(flat);
         if (grant) {
