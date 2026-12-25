@@ -1649,26 +1649,40 @@ outside the sandbox, so that run is still owed. The CI self-scan does not read `
 is why CI stayed green.
 0.13.14", and the next release notes have to carry it (there is no CHANGELOG file here).
 
-## Kits audit findings (2026-12-25)
-
-A line-by-line audit by the reusable-kits session took three pieces of this repo into kits
-and listed 29 bugs (`/Users/Shared/reusable/registry/outbox/cleartoship.md`). Murtaza said
-yes to fixing them here (2026-12-25, in this window). Each line comes out when its fix is
-committed with a test that failed first; the heading goes with the last one. The 14
-redaction rows are done (`test/kits-redact.test.js`) and so are the 8 MCP rows
-(`test/kits-mcp.test.js`). Open:
-
-- **Deploy workflow, medium:** if all three reads before the deploy fail, `before` is empty and
-  any `after` passes, so a deploy that changed nothing reports as shipped.
-- **Deploy workflow:** the live version is the last UUID in `wrangler deployments list` text
-  output, which can be the old one during a gradual deploy.
-- **Deploy workflow:** the check proves the version changed, not that it is the one this job
-  uploaded.
-- **Deploy workflow:** a step output is put into the shell script with `${{ }}`.
-- **Deploy workflow:** no `timeout-minutes`, and no time limit on `curl` or `wrangler`.
-- **Deploy workflow:** the `whoami` failure message claims more than `whoami` proves.
-- **Deploy workflow:** `npx wrangler` may download wrangler.
-
+**2026-12-25, last: 29 findings from the reusable-kits audit, fixed.** That session took
+three pieces of this repo into kits, audited them line by line and listed 29 bugs
+(`registry/outbox/cleartoship.md` in `reusable`); Murtaza said yes to fixing them here. All three
+pieces were read first: the two most serious rows were true as written. *Redaction (14 rows,
+`test/kits-redact.test.js`, 12 tests, 11 failing before):* one masking rule now (`maskSecret`, in
+`entropy.ts`; `redactCredential` calls it) shows at most three-eighths of a value and at most
+one character of a short one, where a 15-character secret showed 12 and one of six or fewer
+showed whole; short URL passwords and ones containing `@` are found; a key past the old 8 KB cut
+on a long line is found (windows, 1 MB cap, the slow vendored rules on the first window only,
+255 ms for 1 MB); masking is one pass, so a mask is never masked again (`sk-proj-`); a snippet cut
+with no ellipsis is masked; `sk-learn-tutorial-for-beginners-2024` is not a key; `max_tokens`,
+`token_type`, `password_min_length` are not credentials; entropy counts code points; a meta key
+named `password` is masked whatever its value; Google keys ending in `-` or `_` and Slack `xoxe`
+tokens are found; a quoted password with spaces is found. *MCP (8 rows, `test/kits-mcp.test.js`,
+9 tests, all failing before):* stdout carries only protocol (`process.stdout.write` and
+`console.debug` are pointed at stderr on the real stdout, and everything is put back when the
+server ends, where before nothing was restored); `ping` and cancellation are answered at once;
+a cancelled request is not run or answered; a notification is never answered; batches, a missing
+`jsonrpc` and boolean or object ids are -32600 and a client's own response is ignored; a line over
+8 MiB is refused instead of held; U+2028/2029 are escaped and NaN/Infinity is an error; an EPIPE on
+the output ends the server (`mcp-transport.ts` split out to stay under the size ceiling).
+*Deploy workflow (7 rows, `test/deploy-check.test.js`):* the version checks moved out of inline
+shell into `scripts/deploy-check.mjs`, which reads `wrangler deployments status --json`, fails the
+job before anything deploys when the live version cannot be read (a `first_deploy` input says
+otherwise), compares the live version with the one wrangler's output file says this job uploaded,
+and treats a gradual deployment as not settled; no `${{ }}` inside a script; `timeout-minutes: 30`,
+90 s on wrangler, `--max-time` on every `curl`; `npm exec --no -- wrangler` instead of `npx`; the
+`whoami` message says what `whoami` proves. **Not seen running:** the workflow itself needs the
+Cloudflare token, so only the script's logic (with a pretend wrangler) and the workflow's shape
+were tested, and `actionlint` passes. The JSON shape of `deployments status --json` follows the
+kit's audit and wrangler's own `--help`, not a live answer; the first push to `main` that
+touches `site/` is the real test, and if the shape is wrong the job stops before deploying,
+not after. Suite in this session's sandbox: 472 tests, 422 pass, 0 fail, 50 skipped; not yet run
+outside it, not pushed. The kits section that tracked these is gone, every line done.
 
 ## Open
 

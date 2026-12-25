@@ -15,7 +15,12 @@ on:
   push:
     branches: [main]
     paths: ['site/**']
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      first_deploy:
+        description: 'Tick only if the Worker has never been deployed: the live version cannot be read, and that is expected.'
+        type: boolean
+        default: false
 
 # Two pushes in quick succession must not race to deploy the same Worker.
 concurrency:
@@ -32,6 +37,9 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # A hang (a wrangler call, a download) must not hold a billed runner for the
+    # six-hour default.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: site
@@ -57,8 +65,11 @@ jobs:
             echo "::error::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set on this repository."
             exit 1
           fi
-          npx wrangler whoami || {
-            echo "::error::The Cloudflare token was rejected. It needs Workers Scripts -> Edit on this account."
+          # The pinned wrangler from `npm ci`; `npm exec --no` refuses to download one.
+          # whoami proves the token is accepted, not what it may do: whether it can
+          # edit Workers is only known when the deploy step runs.
+          timeout 90 npm exec --no -- wrangler whoami || {
+            echo "::error::wrangler whoami failed: the Cloudflare token was rejected, or Cloudflare could not be reached."
             exit 1
           }
 
@@ -70,17 +81,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          v=""
-          for attempt in 1 2 3; do
-            out=$(npx wrangler deployments list --name cleartoship 2>&1) || true
-            v=$(echo "$out" | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | tail -1 || true)
-            [ -n "$v" ] && break
-            echo "attempt ${attempt}: wrangler returned no version:"; echo "$out" | tail -5
-            sleep 4
-          done
-          echo "Live version before deploy: ${v:-none}"
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+          WORKER_NAME: cleartoship
+          FIRST_DEPLOY: ${{ inputs.first_deploy }}
+        # If the live version cannot be read, this fails the job before anything is
+        # deployed: with nothing to compare against, any later version would pass.
+        run: node ../scripts/deploy-check.mjs before
 
       # The install path that does not depend on npm: the standalone build is served
       # from this domain, so `curl -fsSL https://cleartoship.app/cleartoship.mjs`
@@ -119,7 +124,7 @@ jobs:
           # release.yml dispatches failed with "no assets to download" while the
           # assets themselves were already there. Retries cover the same lag.
           for f in cleartoship.mjs cleartoship-standalone.tgz; do
-            curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors \
+            curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors --connect-timeout 15 --max-time 180 \
               "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${f}" \
               -o "site/public/${f}"
           done
@@ -144,6 +149,10 @@ jobs:
         # mutable tag can be re-pointed at code that reads it. Dependabot's
         # github-actions ecosystem keeps the SHA current.
         uses: cloudflare/wrangler-action@ebbaa1584979971c8614a24965b4405ff95890e0 # v4.0.0
+        env:
+          # wrangler writes one JSON line per deploy here, with the version id it
+          # uploaded; the check below compares the live version with that one.
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.jsonl
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -165,27 +174,10 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          before="${{ steps.before.outputs.version }}"
-          after=""
-          for attempt in 1 2 3 4 5 6; do
-            out=$(npx wrangler deployments list --name cleartoship 2>&1) || true
-            after=$(echo "$out" | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | tail -1 || true)
-            if [ -n "$after" ] && { [ -z "$before" ] || [ "$after" != "$before" ]; }; then break; fi
-            echo "attempt ${attempt}: not settled yet (read '${after:-nothing}'). wrangler said:"; echo "$out" | tail -5
-            sleep 5
-          done
-          echo "before: ${before:-none}"
-          echo "after:  ${after:-none}"
-          if [ -z "$after" ]; then
-            echo "::error::Could not read the live version back. Treating as a failed deploy."
-            exit 1
-          fi
-          if [ -n "$before" ] && [ "$before" = "$after" ]; then
-            echo "::error::The live Worker version did not change ($after). The job was green but nothing shipped."
-            exit 1
-          fi
-          echo "::notice::Landing page deployed. Live version is now $after."
+          WORKER_NAME: cleartoship
+          BEFORE_VERSIONS: ${{ steps.before.outputs.versions }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.jsonl
+        run: node ../scripts/deploy-check.mjs confirm
 
       # Same rule as above, applied to the thing this step exists to publish: the
       # deploy being green proves nothing about what the domain serves. Fetch it
@@ -199,7 +191,7 @@ jobs:
           # two in this file do), and naming it tripped SC2034 on every
           # actionlint run, which buries a real warning when one shows up.
           for _ in 1 2 3 4 5 6; do
-            got=$(curl -fsSL -H 'Cache-Control: no-cache' https://cleartoship.app/cleartoship.mjs | sha256sum | cut -d' ' -f1 || true)
+            got=$(curl -fsSL --connect-timeout 15 --max-time 15 -H 'Cache-Control: no-cache' https://cleartoship.app/cleartoship.mjs | sha256sum | cut -d' ' -f1 || true)
             if [ "$got" = "$want" ]; then
               echo "::notice::cleartoship.app/cleartoship.mjs matches the release asset (sha256 $want)."
               exit 0
