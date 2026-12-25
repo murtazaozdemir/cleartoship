@@ -1631,8 +1631,9 @@ test: a run-time-built Stripe-shaped key in each of twelve file names (`*.test.*
 stand-ins in the same files report nothing and exit 0; an ordinary file and a local database
 URL are as before. Two older tests asserted the `low` and were changed to `critical`. With the
 old code put back, exactly those three tests fail; with the fix, none. Suite in this
-session's sandbox: 446 tests, 396 pass, 0 fail, 50 skipped. Not yet run outside the sandbox,
-not pushed. It is stricter and unreleased: the README says so under "Behaviour change after
+session's sandbox: 446 tests, 396 pass, 0 fail, 50 skipped. Then pushed as `b2e7690` by the
+`bugdetector` session (head checked from here with `git ls-remote`), which reports 446 of 446
+outside the sandbox on a fresh clone, none skipped, and CI and the Action test green. It is stricter and unreleased: the README says so under "Behaviour change after
 0.13.14", and the next release notes have to carry it (there is no CHANGELOG file here).
 
 ## Open
