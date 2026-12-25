@@ -1596,8 +1596,10 @@ are said so* on stderr with the flag that would; the default gate moves to `high
 major version (under "Later"). *Tests that need a file named `.env` skip with that reason*
 where one cannot be made (`NO_DOTENV` in `fixture-setup.js`): 50 skip in this session's
 sandbox, 395 pass, none fail, where 9 used to fail and two files died at import. The pilot
-section is gone from this file because every line in it is done. Not yet run outside the
-sandbox: everything after `97335e6`. Nothing after `69eb30b` is pushed.
+section is gone from this file because every line in it is done. The full suite was then
+run outside the sandbox by the `bugdetector` session on a fresh clone at `0430a8e`: it reports
+445 of 445, none skipped. Reported to this session, not seen by it. Nothing after `69eb30b` is
+pushed.
 
 ## Open
 
