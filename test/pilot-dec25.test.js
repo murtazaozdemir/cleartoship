@@ -224,3 +224,26 @@ test('P3: from the command line, a project with nothing readable exits 3, not 0'
   assert.doesNotMatch(r.stdout, /CLEAR TO SHIP/);
   assert.equal(spawnSync(process.execPath, [cli, '-C', dir, '--offline', '--allow-incomplete']).status, 0);
 });
+
+test('P1: under a route root, docs / examples / demo are URL segments and a secret there is not a fixture', async () => {
+  const secrets = {
+    'app/docs/page.tsx': `export const k = 'xoxb-${Date.now()}-${rand(24)}';\n`,
+    'app/examples/route.ts': `export const u = 'postgres://admin:${rand(20)}@db.prod-cluster.aws.com:5432/app';\n`,
+    'app/demo/page.tsx': `export const k = 'sb_secret_${rand(32)}';\n`,
+    'src/pages/samples/index.tsx': `export const k = 'sk_live_${rand(28)}';\n`,
+    'apps/web/app/docs/page.tsx': `export const k = 'sk_live_${rand(28)}';\n`,
+  };
+  const r = await run(secrets);
+  const got = Object.fromEntries(ids(r, 'CTS030').map((f) => [f.file, f.severity]));
+  assert.deepEqual(got, Object.fromEntries(Object.keys(secrets).map((f) => [f, 'critical'])));
+
+  // What is still a fixture: tests and fixtures anywhere, a test folder or file under a
+  // route root, docs and examples outside one, and a README.
+  const fixtures = {
+    'tests/setup.ts': 1, 'test/fixtures/shop/app/page.tsx': 1, 'app/__tests__/page.test.tsx': 1,
+    'app/billing/page.spec.tsx': 1, 'docs/guide/setup.ts': 1, 'examples/basic/index.ts': 1, 'README.md': 1,
+  };
+  const low = await run(Object.fromEntries(Object.keys(fixtures).map((f) => [f, `const k = 'sk_live_${rand(28)}';\n`])));
+  const lowGot = Object.fromEntries(ids(low, 'CTS030').map((f) => [f.file, f.severity]));
+  assert.deepEqual(lowGot, Object.fromEntries(Object.keys(fixtures).map((f) => [f, 'low'])));
+});

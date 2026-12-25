@@ -15,6 +15,7 @@ import {
 import { matcherFor } from './community.js';
 import { PLACEHOLDER_STRONG, pemBlockIsPlaceholder } from './secret-values.js';
 import { PUBLIC_BY_DESIGN, SECRETY_NAME, isServerSecretName } from './secret-names.js';
+import { isFixturePath } from './secret-paths.js';
 import { isPlaceholderDbPassword } from './secret-placeholders.js';
 
 interface Pattern {
@@ -157,13 +158,6 @@ const GITLEAKS_WITHHELD = new Map<string, string>([
 
 /** Git object ids and integrity digests are hashes, not credentials. */
 const HEX_DIGEST = /^[a-f0-9]{40}$|^[a-f0-9]{64}$/i;
-
-/**
- * Paths where a credential-shaped string is a fixture, not a deployed secret.
- * Findings here are reported at `low` so they are visible but never blocking.
- */
-const NON_PRODUCTION_PATH =
-  /(^|\/)(tests?|__tests__|__mocks__|__fixtures__|fixtures?|spec|specs|examples?|docs?|demo|samples?|e2e|cypress|playwright|stories|testdata)(\/|$)|\.(test|spec|stories|fixture)\.[a-z]+$|_test\.go$|(^|\/)(test_[^/]*\.py|conftest\.py)$|(^|\/)(README|CHANGELOG|CONTRIBUTING)/i;
 
 /**
  * A `NEXT_PUBLIC_` credential whose name names an LLM or vector-store provider
@@ -380,7 +374,7 @@ export const secretsScanner: Scanner = {
       const source = read(file);
       if (source === null) continue;
       const isExample = /\.(example|sample|template)$/.test(relPath) || /\.env\.example/.test(relPath);
-      const fixtureFile = NON_PRODUCTION_PATH.test(relPath);
+      const fixtureFile = isFixturePath(relPath);
       filesScanned++;
       const suppress = new Suppressions(source, relPath);
       const clientComponent = isClientModule(source);

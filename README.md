@@ -551,7 +551,9 @@ only when it applies to the project (a repo with no Next.js or SQL skips those).
   If you would rather an npm or OSV outage never blocks a deploy, pass `--allow-incomplete`
   (the report still says what was not checked) or run `--offline`.
 - **Test fixtures are not breaches.** Credentials under `tests/`, `fixtures/`, `docs/` or in a
-  commented-out line are reported at `low`, never as blocking criticals.
+  commented-out line are reported at `low`, never as blocking criticals. A folder under a
+  route root is not one of these: `app/docs/page.tsx` is the page at `/docs`, and a key in it
+  blocks.
 - **Where a file lives changes what a finding costs.** CTS024 already separated a
   CVE that ships from one that only ever runs on your machine; the same reasoning
   now covers the rules that read code. An interpolated query in `scripts/`, a

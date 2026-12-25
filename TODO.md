@@ -1545,6 +1545,36 @@ counted only bare test-folder names under a route root, which an existing test c
 (`app/e2e-tests/` is tests); affixes naming a kind of test count again.
 Locally the same 9 sandbox-only `.env` failures throughout.
 
+**2026-12-25: nine false clears from an outside judge pass, fixed.** `bugdetector` ran a judge
+over a scratch clone at `69eb30b` and reported four projects with a real problem that came out
+CLEAR TO SHIP, exit 0. All four reproduced here with keys generated at run time, as did four of
+the judge's lesser claims; one (HIGH exits 0 under the default gate) is the documented threshold
+and was not taken as a defect, and one (CTS032 and a `.git` above the root) could not be run here.
+Client components: CTS040 skipped every secret-looking name as "covered by CTS033", and CTS033
+knew three names, so `process.env.JWT_SECRET` in a `'use client'` file got nothing while
+`ANALYTICS_HOST` got HIGH; both now share one test (`secret-names.ts`). The directive itself was
+looked for in the first 400 characters, so a licence header hid it (`isClientModule` skips
+leading comments, four call sites), and CTS045 judged only the first `dangerouslyAllowBrowser` in
+a file, so a comment warning against the flag hid the line that set it.
+Scan root: a lone directory argument inside the cwd kept the cwd as root, so `examples/shop`
+scanned from its parent, or by absolute path from `/`, had every file judged as living under
+`examples/`, and a live key was a fixture's. It is the root now unless the cwd is itself a
+project (a manifest, or inside a repository) that contains it.
+Walk: a project of only `.java`, one of `.properties` and extensionless scripts, and an empty
+directory were each "all checks passed, 0 files". File types not read are tallied by extension
+on their own line, a run that opened no file is incomplete (exit 3), and `C.TS` is read.
+Fixture paths: the secrets scanner had its own any-depth folder list and never got the
+route-root rule of 2026-11-12, so a database password in `app/examples/route.ts` was `low`. A
+path is a fixture now only when that list and `pathClass` agree. The same list outside a route
+root (`src/api/v1/specs/`) still demotes; that half is a product decision and is open below.
+Smaller: a bad argument exits 2, not 1; a scanner that reported itself incomplete prints
+`! PARTIAL`, not `✔ PASS`; `sb_secret_` has a test (lowering its severity to `info` passed the
+suite before); two fixture symlinks with this machine's absolute path are no longer tracked.
+Twelve tests in `test/pilot-dec25.test.js`, each seen failing before its fix, each with a
+look-alike that must keep its old result. 352 of 361 pass locally; the other 9 are the
+sandbox-only `.env` failures, which means `scan.test.js` and `server-actions.test.js` have not
+run against any of this. One run outside the sandbox is owed before a push.
+
 ## Open
 
 - **Self-audit 2026-12-23: 44 reproduced defects.** Every item was reproduced on a fixture with the
@@ -2175,16 +2205,16 @@ below was reproduced here on 2026-12-25 with the built CLI and keys generated at
 is **deleted** when its fix and a test that fails without the fix are committed; an empty section
 (heading gone) means all of it is done. What shipped is recorded under "Where this stands".
 
-- **P1 — FN, needs a decision.** A path segment named `docs`, `demo`, `examples`, `spec(s)`,
-  `samples`, `stories`, `e2e` … *at any depth* marks the file as a fixture, and a fixture's
-  credential is `low`. `app/docs/page.tsx` and `app/examples/route.ts` are shipping Next.js
-  routes, not documentation. Reproduced: an AWS key in `src/api/v1/specs/handler.ts`, a Postgres
-  URL with a password in `app/examples/route.ts`, a Slack token in `app/docs/page.tsx` and an
-  `sb_secret_` key in `app/demo/page.tsx` each give LOW, CLEAR TO SHIP, exit 0; the same line one
-  folder up gives CRITICAL, exit 1. A Stripe live key in `app/docs/` holds at CRITICAL only
-  through the community rule VG003 — with `--no-community` it is LOW and exit 0 too. Whether a
-  docs-like folder should downgrade at all, or only at the project's top level, or never under a
-  router directory, changes documented behaviour: Murtaza decides before this is touched.
+- **P1 (rest) — FN, needs a decision.** The route-root half is fixed: under `app/` or `pages/`
+  a folder named `docs`, `examples`, `demo`, `samples` or `stories` is a URL segment, and a
+  credential there is no longer a fixture's. What is left is the same list matching at any depth
+  *outside* a route root: an AWS key in `src/api/v1/specs/handler.ts` and a live key in
+  `src/doc/index.ts` are still LOW, CLEAR TO SHIP, exit 0. Whether `specs/`, `docs/`, `demo/` and
+  the rest should demote a credential only at the project's top level, or not at all, changes
+  the documented "test fixtures are not breaches" behaviour: Murtaza decides.
+- **Before these are pushed:** run `npm test` once outside the sandbox. The session that made
+  the fixes cannot create a file named `.env`, so 9 tests, `scan.test.js` and
+  `server-actions.test.js` among them, did not run against any of the commits `244812d`…HEAD.
 
 ## Later — recorded, not being worked on
 
