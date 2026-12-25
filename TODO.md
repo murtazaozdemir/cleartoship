@@ -2218,6 +2218,12 @@ is **deleted** when its fix and a test that fails without the fix are committed;
 
 ## Later — recorded, not being worked on
 
+- **Next major version: make `high` the default `--fail-on`.** Decided 2026-12-25: the default
+  stays `critical` for now, because changing it turns green pipelines red on an upgrade nobody
+  chose. Until then a run that exits 0 with high findings says so on stderr ("N HIGH findings did
+  not fail this run"). When the major is cut: change the default in `cli.ts` and `action.yml`,
+  the README's first screen and exit-code table, and drop the notice for the default case.
+
 - **Trademark "ClearToShip".** The code is MIT and the package is public, so the
   licence deliberately lets anyone copy, modify and sell it — that is the trade,
   and it is the same one gitleaks and GuardVibe made with this project. What MIT

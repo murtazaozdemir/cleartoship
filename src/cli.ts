@@ -221,6 +221,11 @@ program
     // gate that could not look passed exactly like one that looked and found
     // nothing.
     process.exitCode = exitCodeFor(result, opts.failOn, Boolean(opts.allowIncomplete));
+    // The default gate is `critical`, so a run with high findings exits 0 unless an
+    // incomplete check stops it. That is documented, and easy to miss in a CI log
+    // that only shows a green step: say so where the exit code is decided.
+    const notice = highBelowGate(result.findings, opts.failOn, process.exitCode);
+    if (notice) process.stderr.write(pc.yellow(`\n  cleartoship: ${notice}\n`));
     if (process.exitCode === 3) {
       const n = result.incomplete.length;
       process.stderr.write(
@@ -231,6 +236,14 @@ program
       );
     }
   });
+
+/** The line that says high findings did not fail the run, or null when there is nothing to say. */
+export function highBelowGate(findings: { severity: Severity }[], failOn: string, exitCode: number): string | null {
+  if (exitCode === 1 || failOn === 'none' || SEVERITY_ORDER[failOn as Severity] <= SEVERITY_ORDER.high) return null;
+  const n = findings.filter((f) => f.severity === 'high').length;
+  if (n === 0) return null;
+  return `${n} HIGH finding${n === 1 ? '' : 's'} did not fail this run (--fail-on is ${failOn}); use --fail-on high to block on ${n === 1 ? 'it' : 'them'}.`;
+}
 
 /** The process exit code for a finished scan; see the contract above. */
 export function exitCodeFor(

@@ -247,3 +247,24 @@ test('P1: under a route root, docs / examples / demo are URL segments and a secr
   const lowGot = Object.fromEntries(ids(low, 'CTS030').map((f) => [f.file, f.severity]));
   assert.deepEqual(lowGot, Object.fromEntries(Object.keys(fixtures).map((f) => [f, 'low'])));
 });
+
+test('a run that exits 0 with high findings says they did not fail it', () => {
+  const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+  const at = (dir, ...args) => spawnSync(process.execPath, [cli, '-C', dir, '--offline', '--no-community', ...args], { encoding: 'utf8' });
+  const high = project({ 'src/config.ts': `export const g = 'AIza${rand(35)}';\n` });
+  const r = at(high);
+  assert.equal(r.status, 0);
+  assert.match(r.stderr, /1 HIGH finding did not fail this run \(--fail-on is critical\); use --fail-on high/);
+  // JSON on stdout stays JSON.
+  assert.doesNotThrow(() => JSON.parse(at(high, '--json').stdout));
+  // Told to fail on high, it fails, and there is nothing to add.
+  const strict = at(high, '--fail-on', 'high');
+  assert.equal(strict.status, 1);
+  assert.doesNotMatch(strict.stderr, /did not fail/);
+  // No high findings, a critical that already fails the run, or --fail-on none: silent.
+  assert.doesNotMatch(at(project({ 'src/a.ts': 'export const a = 1;\n' })).stderr, /did not fail/);
+  const both = at(project({ 'src/config.ts': `export const g = 'AIza${rand(35)}';\nexport const k = 'sb_secret_${rand(32)}';\n` }));
+  assert.equal(both.status, 1);
+  assert.doesNotMatch(both.stderr, /did not fail/);
+  assert.doesNotMatch(at(high, '--fail-on', 'none').stderr, /did not fail/);
+});
