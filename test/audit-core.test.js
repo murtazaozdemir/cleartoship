@@ -416,7 +416,7 @@ test('every finding quoting a credential shows it masked, not just CTS030', { sk
 
 test('maskSecret shows little of a long value and only a prefix of a short one', () => {
   assert.equal(maskSecret(OPENAI_KEY), OPENAI_KEY.slice(0, 8) + '…' + OPENAI_KEY.slice(-4));
-  assert.equal(maskSecret('hunter2hunt'), 'hu…');
+  assert.equal(maskSecret('hunter2hunt'), 'h…'); // one in eight, since 2026-12-25 (was two of eleven)
   const sixteen = 'Pq7vX2mK9zR4tL8a';
   assert.ok(maskSecret(sixteen).length <= 8);
 });

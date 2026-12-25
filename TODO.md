@@ -1649,6 +1649,37 @@ outside the sandbox, so that run is still owed. The CI self-scan does not read `
 is why CI stayed green.
 0.13.14", and the next release notes have to carry it (there is no CHANGELOG file here).
 
+## Kits audit findings (2026-12-25)
+
+A line-by-line audit by the reusable-kits session took three pieces of this repo into kits
+and listed 29 bugs (`/Users/Shared/reusable/registry/outbox/cleartoship.md`). Murtaza said
+yes to fixing them here (2026-12-25, in this window). Each line comes out when its fix is
+committed with a test that failed first; the heading goes with the last one. The 14
+redaction rows are done (one commit, tests in `test/kits-redact.test.js`). Open:
+
+- **Deploy workflow, medium:** if all three reads before the deploy fail, `before` is empty and
+  any `after` passes, so a deploy that changed nothing reports as shipped.
+- **Deploy workflow:** the live version is the last UUID in `wrangler deployments list` text
+  output, which can be the old one during a gradual deploy.
+- **Deploy workflow:** the check proves the version changed, not that it is the one this job
+  uploaded.
+- **Deploy workflow:** a step output is put into the shell script with `${{ }}`.
+- **Deploy workflow:** no `timeout-minutes`, and no time limit on `curl` or `wrangler`.
+- **Deploy workflow:** the `whoami` failure message claims more than `whoami` proves.
+- **Deploy workflow:** `npx wrangler` may download wrangler.
+- **MCP, medium:** only `console.log` and `console.info` go to stderr; `process.stdout.write`
+  and `console.debug` still write into the protocol stream.
+- **MCP, medium:** every request, `ping` included, queues behind the one before it.
+- **MCP:** U+2028 and U+2029 written raw; NaN and Infinity in a reply become `null` silently.
+- **MCP:** a batch is dropped with no reply; a client's own response gets -32600; `jsonrpc`
+  is never checked; boolean and object ids are accepted.
+- **MCP:** `ping`, `tools/list`, `initialize` and others are answered when sent as
+  notifications (no id), with id `null`.
+- **MCP:** a line of any length is held in memory; no error handler on the output stream (an
+  EPIPE is an uncaught exception).
+- **MCP:** `notifications/cancelled` is ignored, so a cancelled scan still runs and replies.
+- **MCP:** `console.log` and `console.info` are reassigned globally and never restored.
+
 ## Open
 
 - **Self-audit 2026-12-23: 44 reproduced defects.** Every item was reproduced on a fixture with the
@@ -2411,3 +2442,6 @@ attempts them.
       - judged 2026-11-26: Real: TODO.md is modified, +18/-0, a content change rather than the mode-only case the probe distinguishes. The change is bugdetect's own write-back -- the `## Audit findings — bugdetect` section it appends with one `<!-- bugdetect:fid ...…
 - [ ] **info** `auditfiles` — `audit-brief-describes-an-older-commit:AUDIT-BRIEF.md` — AUDIT-BRIEF.md here was measured with this repo at 5444be7; it is now at 4122950. A session reading it is judging code that has moved, which is the friction `measured_at` was added for — the brief asks the reader to run `git rev-parse --sho… <!-- bugdetect:fid cleartoship/auditfiles/audit-brief-describes-an-older-commit:AUDIT-BRIEF.md -->
       - judged 2026-11-26: Accurate, and the file is staler than the row says: AUDIT-BRIEF.md on disk is stamped `Measured: 2026-11-09, with this repo at commit 5444be7` (its header still lists 21 open findings and 10 over-500-lines rows, which is the pre-split shape…
+
+- [ ] **low** `oxlint` — `eslint(no-unused-vars):src/scanners/agent-logic.ts` — eslint(no-unused-vars) Type 'Severity' is imported but never used. <!-- bugdetect:fid cleartoship/oxlint/eslint(no-unused-vars):src/scanners/agent-logic.ts -->
+      - judged 2026-12-25: Real, and left standing for the fixing pass rather than waived -- there is no intent behind it. `Severity` is imported on the type-only line 8 and `grep -n 'Severity' src/scanners/agent-logic.ts` returns that line and nothing else, so it is…

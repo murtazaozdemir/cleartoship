@@ -7,10 +7,16 @@
 export function shannonEntropy(value: string): number {
   if (value.length === 0) return 0;
   const counts = new Map<string, number>();
-  for (const ch of value) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  let total = 0;
+  // By code point on both sides: dividing by the UTF-16 length made the
+  // probabilities of two emoji sum to 1/2, and scored them 1 bit instead of 0.
+  for (const ch of value) {
+    counts.set(ch, (counts.get(ch) ?? 0) + 1);
+    total++;
+  }
   let entropy = 0;
   for (const count of counts.values()) {
-    const p = count / value.length;
+    const p = count / total;
     entropy -= p * Math.log2(p);
   }
   return entropy;
@@ -24,8 +30,23 @@ export function shannonEntropy(value: string): number {
  * requests, CI logs and chat; the full value must never reach one.
  */
 export function redactCredential(value: string): string {
-  if (value.length > 14) return `${value.slice(0, 8)}…${value.slice(-4)}`;
-  // Short enough that showing the ends would show most of it.
-  if (value.length > 6) return `${value.slice(0, 2)}…`;
-  return value;
+  return maskSecret(value);
+}
+
+/**
+ * The one masked form of a credential, shared by every report and by the pass
+ * that runs after every scanner. A long value keeps a short prefix (usually the
+ * provider's own, `sk-proj-`) and its last few characters, never more than
+ * three-eighths of it; a short one keeps at most one character. It used to show
+ * 12 of a 15-character secret, and a value of six characters or fewer whole.
+ */
+export function maskSecret(value: string): string {
+  const chars = [...value];
+  const n = chars.length;
+  if (n > 14) {
+    const pre = Math.min(8, Math.floor(n / 4));
+    const suf = Math.min(4, Math.floor(n / 8));
+    return `${chars.slice(0, pre).join('')}\u2026${chars.slice(n - suf).join('')}`;
+  }
+  return `${chars.slice(0, Math.floor(n / 8)).join('')}\u2026`;
 }
