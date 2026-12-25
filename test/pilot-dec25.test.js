@@ -186,17 +186,17 @@ test('P3: a project the scan read nothing of is incomplete, and unread file type
 
   // Only file types the scan does not read: this was "CLEAR TO SHIP — all checks passed".
   const java = await run({
-    'src/Pay.java': `class Pay { String k = "${key}"; }\n`,
-    'src/Cart.java': 'class Cart {}\n',
-    'conf/app.properties': `stripe.key=${key}\n`,
+    'src/Pay.cs': `class Pay { string k = "${key}"; }\n`,
+    'src/Cart.cs': 'class Cart {}\n',
+    'conf/app.plist': `stripe.key=${key}\n`,
     'scripts/deploy': `#!/bin/sh\nexport STRIPE_SECRET_KEY=${key}\n`,
   });
   assert.equal(java.fileCount, 0);
   assert.equal(verdictOf(java), 'conditional');
   assert.ok(java.incomplete.some((m) => /No file was read/.test(m)), JSON.stringify(java.incomplete));
   assert.equal(note(java).label, 'Files of types not read (4)');
-  assert.match(note(java).note, /\.java ×2/);
-  assert.match(note(java).note, /\.properties ×1/);
+  assert.match(note(java).note, /\.cs ×2/);
+  assert.match(note(java).note, /\.plist ×1/);
   assert.match(note(java).note, /\(no extension\) ×1/);
 
   // An empty directory was clear too.
@@ -210,7 +210,7 @@ test('P3: a project the scan read nothing of is incomplete, and unread file type
   assert.equal(ids(upper, 'CTS030')[0]?.severity, 'critical');
 
   // A normal project with an image beside its source is complete, and says what it skipped.
-  const mixed = await run({ 'src/a.ts': 'export const a = 1;\n', 'public/logo.png': 'not really a png', 'src/Pay.java': 'class Pay {}\n' });
+  const mixed = await run({ 'src/a.ts': 'export const a = 1;\n', 'public/logo.png': 'not really a png', 'src/Pay.cs': 'class Pay {}\n' });
   assert.deepEqual(mixed.incomplete, []);
   assert.equal(verdictOf(mixed), 'clear');
   assert.equal(note(mixed).label, 'Files of types not read (2)');
@@ -218,7 +218,7 @@ test('P3: a project the scan read nothing of is incomplete, and unread file type
 
 test('P3: from the command line, a project with nothing readable exits 3, not 0', () => {
   const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
-  const dir = project({ 'src/Pay.java': `class Pay { String k = "sk_live_${rand(28)}"; }\n` });
+  const dir = project({ 'src/Pay.cs': `class Pay { string k = "sk_live_${rand(28)}"; }\n` });
   const r = spawnSync(process.execPath, [cli, '-C', dir, '--offline'], { encoding: 'utf8' });
   assert.equal(r.status, 3, r.stdout);
   assert.doesNotMatch(r.stdout, /CLEAR TO SHIP/);
@@ -267,4 +267,32 @@ test('a run that exits 0 with high findings says they did not fail it', () => {
   assert.equal(both.status, 1);
   assert.doesNotMatch(both.stderr, /did not fail/);
   assert.doesNotMatch(at(high, '--fail-on', 'none').stderr, /did not fail/);
+});
+
+test('JVM source and config text are read for credentials', async () => {
+  const aws = `AKIA${randomBytes(16).toString('hex').toUpperCase().replace(/[^A-Z0-9]/g, 'Q').slice(0, 16)}`;
+  const files = {
+    'src/main/java/Pay.java': `class Pay { String k = "sk_live_${rand(28)}"; }\n`,
+    'src/main/kotlin/Pay.kt': `val k = "sk_live_${rand(28)}"\n`,
+    'src/main/resources/application.properties': `aws.accessKeyId=${aws}\n`,
+    'conf/settings.ini': `[stripe]\nkey = sk_live_${rand(28)}\n`,
+    'conf/app.conf': `slack_token = xoxb-${Date.now()}-${rand(24)}\n`,
+    'conf/setup.cfg': `token = ghp_${rand(36)}\n`,
+    'pom.xml': `<project><properties><stripe.key>sk_live_${rand(28)}</stripe.key></properties></project>\n`,
+    'build.gradle': `ext.stripeKey = "sk_live_${rand(28)}"\n`,
+  };
+  const r = await run(files);
+  assert.equal(r.fileCount, Object.keys(files).length, 'each is counted as read');
+  assert.deepEqual(r.incomplete, []);
+  const got = Object.fromEntries(ids(r, 'CTS030').map((f) => [f.file, f.severity]));
+  assert.deepEqual(got, Object.fromEntries(Object.keys(files).map((f) => [f, 'critical'])));
+  assert.equal(r.checks.find((c) => c.label.startsWith('Files of types not read')), undefined);
+
+  // The same files with nothing in them are clean; a `#` comment and a placeholder stay quiet.
+  const quiet = await run({
+    'src/main/java/Pay.java': 'class Pay {\n  String k = System.getenv("STRIPE_KEY");\n}\n',
+    'src/main/resources/application.properties': `# aws.accessKeyId=${aws}\nstripe.key=your_stripe_key_here\nspring.datasource.url=jdbc:postgresql://localhost:5432/app\n`,
+    'pom.xml': '<project><modelVersion>4.0.0</modelVersion><artifactId>shop</artifactId></project>\n',
+  });
+  assert.deepEqual(quiet.findings.map((f) => `${f.id} ${f.file}`), []);
 });

@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from '@babel/parser';
-
 import { scan, renderMarkdown, renderTerminal, renderFixPrompt } from '../dist/index.js';
 import { Gitignore, parseGitIndex, readGitIndex } from '../dist/utils/gitignore.js';
 import { safeRead } from '../dist/utils/files.js';

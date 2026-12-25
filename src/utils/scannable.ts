@@ -23,6 +23,11 @@ const SCAN_EXTS = new Set([
   // Reachable by the vendored community ruleset, which covers more ecosystems
   // than the AST scanners do.
   '.py', '.go', '.sh', '.bash', '.tf', '.tfvars', '.rb', '.php', '.pem', '.p8', // not .key: Keynote's zip
+  // Read as text, for the credential patterns: no rule here understands Java or
+  // XML, but a key is a key in any syntax, and `application.properties` is where
+  // a Spring app keeps its database password. Until 2026-12-25 a project made of
+  // these was "all checks passed, 0 files".
+  '.java', '.kt', '.gradle', '.properties', '.ini', '.cfg', '.conf', '.xml',
 ]);
 
 /** Extensionless files worth reading. */
