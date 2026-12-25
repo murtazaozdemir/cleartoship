@@ -18,13 +18,14 @@
  * - print a credential. Findings come out of `scan()`, which has already
  *   masked them (`redactFindings`), and nothing here reads a file itself;
  * - write anything but protocol messages to stdout. A stray line there corrupts
- *   the stream, so `console.log` is pointed at stderr for the life of the server.
+ *   the stream, so on the real stdout `console.log`, `.info`, `.debug` and a bare
+ *   `process.stdout.write` are pointed at stderr for the life of the server, and
+ *   put back when it ends.
  *
  * It sends nothing on its own: it answers requests and is otherwise idle. A
  * scan contacts the npm/PyPI registries and OSV only when asked to scan, and
  * not at all with `offline: true` — exactly as the CLI does.
  */
-import { createInterface } from 'node:readline';
 import { statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { scan } from './scan.js';
@@ -38,6 +39,9 @@ import {
 import { SEVERITY_ORDER } from './types.js';
 import type { Severity } from './types.js';
 import { TRIAGE_GUIDE } from './mcp-triage.js';
+import { LineReader, encodeMessage, validId, idKey } from './mcp-transport.js';
+
+export { encodeMessage };
 
 /** Newest first. The first is offered when a client asks for one we do not know. */
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -284,23 +288,52 @@ export interface McpServerOptions {
   version: string;
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
+  /** Longest line read before the request is refused (characters). Default 8 MiB. */
+  maxLineLength?: number;
 }
 
-/** Serve MCP on the given streams (stdin/stdout by default) until input ends. */
-export function runMcpServer({ version, input = process.stdin, output = process.stdout }: McpServerOptions): Promise<void> {
-  // Anything that logs to stdout would interleave with protocol messages.
-  console.log = (...parts: unknown[]) => console.error(...parts);
-  console.info = console.log;
+const MAX_LINE_LENGTH = 8 * 1024 * 1024;
 
+/** Serve MCP on the given streams (stdin/stdout by default) until input ends. */
+export function runMcpServer({ version, input = process.stdin, output = process.stdout, maxLineLength = MAX_LINE_LENGTH }: McpServerOptions): Promise<void> {
+  // Protocol messages go out through the stream's own write, captured now. On
+  // the real stdout everything else that would reach it (console.log, .info,
+  // .debug, a bare process.stdout.write) is pointed at stderr for the life of
+  // the server and put back when it ends; on any other stream nothing global
+  // is touched, so a host that embeds this keeps its own console.
+  const rawWrite = output.write.bind(output) as (chunk: string) => boolean;
+  const patched = output === process.stdout;
+  const saved = { write: process.stdout.write, log: console.log, info: console.info, debug: console.debug };
+  if (patched) {
+    const toStderr = (...parts: unknown[]) => console.error(...parts);
+    console.log = toStderr;
+    console.info = toStderr;
+    console.debug = toStderr;
+    process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) =>
+      (process.stderr.write as (...a: unknown[]) => boolean)(chunk, ...rest)) as typeof process.stdout.write;
+  }
+
+  let dead = false;
   const send = (message: Record<string, Json | unknown>) => {
-    output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+    if (dead) return;
+    let line: string;
+    try {
+      line = encodeMessage(message);
+    } catch (err) {
+      line = encodeMessage({ id: message.id ?? null, error: { code: -32603, message: err instanceof Error ? err.message : String(err) } });
+    }
+    rawWrite(line + '\n');
   };
   const reply = (id: Request['id'], result: unknown) => send({ id: id ?? null, result });
   const fail = (id: Request['id'], code: number, message: string) =>
     send({ id: id ?? null, error: { code, message } });
 
+  // Requests that are queued or running, and the ones the client has cancelled.
+  const inFlight = new Set<string>();
+  const cancelled = new Set<string>();
+  const cancelledNow = (id: unknown) => cancelled.has(idKey(id));
+
   const handle = async (req: Request): Promise<void> => {
-    const isNotification = req.id === undefined;
     switch (req.method) {
       case 'initialize': {
         const asked = typeof req.params?.protocolVersion === 'string' ? req.params.protocolVersion : '';
@@ -339,7 +372,12 @@ export function runMcpServer({ version, input = process.stdin, output = process.
         const name = req.params?.name;
         const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
         try {
-          if (name === SCAN_TOOL.name) return reply(req.id, await callScan(args, version));
+          if (name === SCAN_TOOL.name) {
+            const result = await callScan(args, version);
+            // A scan cannot be stopped part-way, but a cancelled one is not answered.
+            if (cancelledNow(req.id)) return;
+            return reply(req.id, result);
+          }
           if (name === TRIAGE_TOOL.name) return reply(req.id, { content: [{ type: 'text', text: TRIAGE_GUIDE }] });
           return fail(req.id, -32602, `Unknown tool: ${String(name)}`);
         } catch (err) {
@@ -350,37 +388,89 @@ export function runMcpServer({ version, input = process.stdin, output = process.
         }
       }
       default:
-        // Notifications (initialized, cancelled, ...) need no answer.
-        if (isNotification || req.method.startsWith('notifications/')) return;
         fail(req.id, -32601, `Method not found: ${req.method}`);
     }
   };
 
   return new Promise((done) => {
-    const lines = createInterface({ input, crlfDelay: Infinity });
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      dead = true;
+      if (patched) {
+        process.stdout.write = saved.write;
+        console.log = saved.log;
+        console.info = saved.info;
+        console.debug = saved.debug;
+      }
+      done();
+    };
+    // A client that has gone away turns the next write into EPIPE; that ends
+    // the server, it does not crash it.
+    output.on('error', finish);
+
     // Requests are answered in arrival order; a scan is CPU-bound, so running
-    // two at once would only make both slower.
+    // two at once would only make both slower. `ping` and cancellations are the
+    // exception: they are answered at once, so a long scan does not look like a
+    // dead server.
     let queue = Promise.resolve();
-    lines.on('line', (line) => {
+    const onLine = (line: string) => {
       if (!line.trim()) return;
-      let req: Request;
+      let msg: unknown;
       try {
-        req = JSON.parse(line);
+        msg = JSON.parse(line);
       } catch {
         fail(null, -32700, 'Parse error');
         return;
       }
-      if (!req || typeof req !== 'object' || typeof req.method !== 'string') {
-        if (req && typeof req === 'object' && 'id' in req) fail((req as Request).id, -32600, 'Invalid request');
+      if (Array.isArray(msg)) return fail(null, -32600, 'Batch requests are not supported.');
+      if (!msg || typeof msg !== 'object') return fail(null, -32600, 'Invalid request');
+      const o = msg as Record<string, unknown>;
+      const idOrNull = validId(o.id) ? o.id : null;
+      if (typeof o.method !== 'string') {
+        // A response to something this server never asked is not an error.
+        if ('result' in o || 'error' in o) return;
+        return fail(idOrNull, -32600, 'Invalid request');
+      }
+      if (o.jsonrpc !== '2.0') return fail(idOrNull, -32600, 'jsonrpc must be "2.0".');
+      if (o.id !== undefined && !validId(o.id)) return fail(null, -32600, 'id must be a string or a number.');
+      const req = o as unknown as Request;
+      if (req.id === undefined) {
+        // A notification is never answered, whatever its method.
+        if (req.method === 'notifications/cancelled') {
+          const target = req.params?.requestId;
+          if (validId(target) && inFlight.has(idKey(target))) cancelled.add(idKey(target));
+        }
         return;
       }
-      queue = queue.then(() => handle(req)).catch((err) => {
-        process.stderr.write(`cleartoship mcp: ${err instanceof Error ? err.stack : String(err)}\n`);
-        if (req.id !== undefined) fail(req.id, -32603, 'Internal error');
-      });
-    });
-    lines.on('close', () => {
-      queue.then(done, done);
-    });
+      if (req.method === 'ping') return reply(req.id, {});
+      const key = idKey(req.id);
+      inFlight.add(key);
+      queue = queue
+        .then(() => (cancelled.has(key) ? undefined : handle(req)))
+        .catch((err) => {
+          process.stderr.write(`cleartoship mcp: ${err instanceof Error ? err.stack : String(err)}\n`);
+          if (!cancelled.has(key)) fail(req.id, -32603, 'Internal error');
+        })
+        .finally(() => {
+          inFlight.delete(key);
+          cancelled.delete(key);
+        });
+    };
+
+    // Split here rather than by readline, which keeps a line of any length in memory.
+    const lines = new LineReader(maxLineLength, onLine, () => fail(null, -32600, 'Request too large.'));
+    input.setEncoding?.('utf8');
+    input.on('data', (chunk: string | Buffer) => lines.push(chunk.toString()));
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      lines.flush();
+      queue.then(finish, finish);
+    };
+    input.on('end', end);
+    input.on('close', end);
   });
 }

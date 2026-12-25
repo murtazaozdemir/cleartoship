@@ -1655,7 +1655,8 @@ A line-by-line audit by the reusable-kits session took three pieces of this repo
 and listed 29 bugs (`/Users/Shared/reusable/registry/outbox/cleartoship.md`). Murtaza said
 yes to fixing them here (2026-12-25, in this window). Each line comes out when its fix is
 committed with a test that failed first; the heading goes with the last one. The 14
-redaction rows are done (one commit, tests in `test/kits-redact.test.js`). Open:
+redaction rows are done (`test/kits-redact.test.js`) and so are the 8 MCP rows
+(`test/kits-mcp.test.js`). Open:
 
 - **Deploy workflow, medium:** if all three reads before the deploy fail, `before` is empty and
   any `after` passes, so a deploy that changed nothing reports as shipped.
@@ -1667,18 +1668,7 @@ redaction rows are done (one commit, tests in `test/kits-redact.test.js`). Open:
 - **Deploy workflow:** no `timeout-minutes`, and no time limit on `curl` or `wrangler`.
 - **Deploy workflow:** the `whoami` failure message claims more than `whoami` proves.
 - **Deploy workflow:** `npx wrangler` may download wrangler.
-- **MCP, medium:** only `console.log` and `console.info` go to stderr; `process.stdout.write`
-  and `console.debug` still write into the protocol stream.
-- **MCP, medium:** every request, `ping` included, queues behind the one before it.
-- **MCP:** U+2028 and U+2029 written raw; NaN and Infinity in a reply become `null` silently.
-- **MCP:** a batch is dropped with no reply; a client's own response gets -32600; `jsonrpc`
-  is never checked; boolean and object ids are accepted.
-- **MCP:** `ping`, `tools/list`, `initialize` and others are answered when sent as
-  notifications (no id), with id `null`.
-- **MCP:** a line of any length is held in memory; no error handler on the output stream (an
-  EPIPE is an uncaught exception).
-- **MCP:** `notifications/cancelled` is ignored, so a cancelled scan still runs and replies.
-- **MCP:** `console.log` and `console.info` are reassigned globally and never restored.
+
 
 ## Open
 
