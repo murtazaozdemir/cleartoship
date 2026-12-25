@@ -25,7 +25,7 @@
  * that is really a pattern bug hides the bug and keeps the cost.
  * ------------------------------------------------------------------------- */
 
-import { isInside } from '../utils/spans.js';
+import { isInside, isClientModule } from '../utils/spans.js';
 import { shellIsInvolved } from './shell-exec.js';
 import type { Span } from '../utils/spans.js';
 
@@ -712,7 +712,7 @@ export const MATCH_GUARDS: Record<
   // sign in</Link>` in a client page, where "verify" and "login" are words in
   // markup rather than a password comparison behind an HTTP handler.
   VG148: (match, source) =>
-    !/^\s*(['"])use client\1/m.test(source.slice(0, 400)) &&
+    !isClientModule(source) &&
     /(bcrypt\.compare|argon2\.verify|\b(compare|verify|verifyPassword)\s*\()/.test(match),
 
   // SSRF is a *server* being made to fetch a URL it should not. A module marked
@@ -747,7 +747,7 @@ export const MATCH_GUARDS: Record<
   //    re-validates every `Location` — it implements what this rule's own
   //    `fix` text asks for, and was reported `high` for it.
   VG120: (match, source, index) => {
-    if (/^\s*(['"])use client\1/m.test(source.slice(0, 400))) return false;
+    if (isClientModule(source)) return false;
     const arg = /([A-Za-z_$]\w*)\s*[,)]\s*$/.exec(match)?.[1];
     const args = argumentList(source, index);
     // A method shorthand or function declaration: `fetch(request, env, ctx) {`

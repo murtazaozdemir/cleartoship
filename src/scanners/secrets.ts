@@ -1,7 +1,7 @@
 import { basename, sep } from 'node:path';
 import { read, rel, exists, isScript, languagesFor } from '../utils/files.js';
 import { LineIndex, clip } from '../utils/line-index.js';
-import { commentStyleFor, lexSpans, isInside } from '../utils/spans.js';
+import { commentStyleFor, lexSpans, isInside, isClientModule } from '../utils/spans.js';
 import { rulesForPath } from '../utils/gitignore.js';
 import { Suppressions } from '../utils/suppress.js';
 import { promote } from '../utils/paths.js';
@@ -383,7 +383,7 @@ export const secretsScanner: Scanner = {
       const fixtureFile = NON_PRODUCTION_PATH.test(relPath);
       filesScanned++;
       const suppress = new Suppressions(source, relPath);
-      const clientComponent = /^\s*(['"])use client\1/m.test(source.slice(0, 400));
+      const clientComponent = isClientModule(source);
       const lines = new LineIndex(source);
       const openers = commentOpenersFor(file);
       const commented = (index: number, line: number) =>
@@ -638,13 +638,15 @@ export const secretsScanner: Scanner = {
 
       // An AI SDK client told to run in the browser ships the API key with it.
       if (isScript(file)) {
-        const browserFlag = /dangerouslyAllowBrowser\s*:\s*true/.exec(source);
-        const flagLine = browserFlag ? lines.lineAt(browserFlag.index) : 0;
-        if (
-          browserFlag &&
-          !commented(browserFlag.index, flagLine) &&
-          !isQuoted(source, browserFlag.index, lines.lineStart(flagLine))
-        ) {
+        // The first occurrence that is code: a comment warning against the flag,
+        // above the line that sets it, used to be the only one looked at.
+        const flagRe = /dangerouslyAllowBrowser\s*:\s*true/g;
+        let flagLine = 0;
+        for (let f: RegExpExecArray | null; flagLine === 0 && (f = flagRe.exec(source)) !== null; ) {
+          const at = lines.lineAt(f.index);
+          if (!commented(f.index, at) && !isQuoted(source, f.index, lines.lineStart(at))) flagLine = at;
+        }
+        if (flagLine !== 0) {
           const line = flagLine;
           if (!suppress.suppressed(line, 'CTS045')) {
             result.findings.push({
@@ -679,11 +681,9 @@ export const secretsScanner: Scanner = {
         // a server-only secret". A name inside a string is still a read when it is the
         // key of a bracket access: process.env['STRIPE_SECRET_KEY'].
         const spans = lexSpans(source, commentStyleFor(languagesFor(file)));
-        // The three names count wherever they are referenced. Any other name counts
-        // when it is read from the environment and says it is a secret: CTS040 below
-        // leaves every such name to this rule, and for a long time this rule knew
-        // only the three, so `process.env.JWT_SECRET` in a client component was
-        // reported by neither.
+        // The three names count wherever referenced; any other secret-named variable
+        // counts when read from the environment. CTS040 leaves all of those to this
+        // rule, which once knew only the three: `process.env.JWT_SECRET` got nothing.
         const namePattern =
           /(?:process|import\.meta)\.env(?:\.|\[\s*['"`])([A-Z][A-Z0-9_]{2,})|SUPABASE_SERVICE_ROLE_KEY|SERVICE_ROLE_KEY|STRIPE_SECRET_KEY/g;
         let hit: RegExpExecArray | null = null;

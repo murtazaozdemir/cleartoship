@@ -195,3 +195,27 @@ export function spanAt(spans: readonly Span[], index: number): Span | null {
 export function isInside(spans: readonly Span[], index: number, kind: Span['kind']): boolean {
   return spanAt(spans, index)?.kind === kind;
 }
+
+/**
+ * Whether a module opens with the `'use client'` directive. Comments may come
+ * before a directive, and a licence header is routinely longer than any fixed
+ * slice of the file: reading the first 400 characters made a client component
+ * with a long header look like server code. The old line-start test is kept
+ * for the head of the file, so a directive after `'use strict'` still counts.
+ */
+export function isClientModule(source: string): boolean {
+  let i = source.charCodeAt(0) === 0xfeff ? 1 : 0;
+  for (;;) {
+    while (i < source.length && /\s/.test(source[i]!)) i++;
+    if (source.startsWith('//', i)) {
+      const end = source.indexOf('\n', i);
+      if (end === -1) return false;
+      i = end + 1;
+    } else if (source.startsWith('/*', i)) {
+      const end = source.indexOf('*/', i + 2);
+      if (end === -1) return false;
+      i = end + 2;
+    } else break;
+  }
+  return /^(['"])use client\1/.test(source.slice(i, i + 12)) || /^\s*(['"])use client\1/m.test(source.slice(0, 400));
+}

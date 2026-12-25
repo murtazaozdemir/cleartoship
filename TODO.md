@@ -2195,16 +2195,9 @@ is **deleted** when its fix and a test that fails without the fix are committed;
   "CLEAR TO SHIP — all checks passed", `0 files`, exit 0. An uppercase extension (`C.TS`) is
   dropped the same way. Naming such a file on the command line correctly gives exit 3; the walk
   is the hole. The README says a declined file is counted and named.
-- **P5 — untested rule.** No test names `sb_secret_`, so the Supabase secret-key pattern can be
-  set to `info` and nothing fails.
 - **P6 — fixture.** `test/fixtures/indirect-auth-app/escape` and `self` are tracked symlinks to
   absolute paths on this Mac. `fixture-setup.js` rebuilds both on every run; they should not be
   in git.
-- **P7 — FN.** CTS045 looks only at the first `dangerouslyAllowBrowser: true` in a file. A comment
-  that mentions the flag above the real one hides it: CLEAR TO SHIP, exit 0.
-- **P8 — FN.** The `'use client'` test reads the first 400 characters. A licence header longer
-  than that (774 bytes tried) hides the directive, and CTS033 on `STRIPE_SECRET_KEY` goes
-  silent. The same slice is in `agent-logic.ts` and twice in `community-guards.ts`.
 - **P9 — exit code.** `--fail-on bogus` exits 1, the code for "findings". The README says bad
   arguments are 2.
 - **P10 — report.** A secrets pass that hit the per-file match cap prints `✔ PASS` on its own

@@ -1,7 +1,7 @@
 import {
   read, rel, isScript, snippetAt,
   adjustForPath, parseSource, calleeName, calleeTail,
-  traverse, Suppressions, emptyResult, OWASP_LLM,
+  traverse, Suppressions, emptyResult, OWASP_LLM, isClientModule,
 } from '../internal.js';
 import { hasApprovalGate } from './agent-gate.js';
 import { childProcessNames, outputSink, PASS_THROUGH, remoteEffect, senderClients } from './agent-sinks.js';
@@ -536,7 +536,7 @@ export const agentLogicScanner: Scanner = {
 
       // A module marked 'use client' is compiled into the browser bundle, so
       // anything it holds is readable by anyone who opens devtools.
-      const clientModule = /^\s*(['"])use client\1/m.test(source.slice(0, 400));
+      const clientModule = isClientModule(source);
       // Only code a request can reach is worth judging for what one call spends.
       const userReachable =
         /(^|\/)(app|src\/app|pages|src\/pages)\/.*\/(route|page)\.[tj]sx?$/.test(relPath) ||

@@ -34,4 +34,5 @@ export type { SqlStatement } from './utils/sql.js';
 export { read, rel, isScript, isSql, snippetAt } from './utils/files.js';
 export { adjustForPath } from './utils/paths.js';
 export { Suppressions } from './utils/suppress.js';
+export { isClientModule } from './utils/spans.js';
 export { OWASP_LLM, normaliseOwasp, llmCategory } from './utils/owasp.js';

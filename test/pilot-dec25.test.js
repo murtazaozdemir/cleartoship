@@ -57,3 +57,51 @@ test('P4: look-alikes that are not a secret read stay out of CTS033', async () =
   // The same read in a server file is ordinary code.
   assert.equal(ids(await run({ 'app/a.tsx': 'export const s = process.env.JWT_SECRET;\n' }), 'CTS033').length, 0);
 });
+
+test('P5: a hardcoded Supabase secret key (sb_secret_) is CTS030 critical', async () => {
+  const key = `sb_secret_${rand(32)}`;
+  const r = await run({ 'src/db.ts': `export const admin = '${key}';\n` });
+  const hit = ids(r, 'CTS030');
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].severity, 'critical');
+  assert.match(hit[0].title, /Supabase secret key/);
+  assert.ok(!JSON.stringify(r).includes(key), 'the key itself is never printed');
+  // The publishable key is public by design; a placeholder is not a key.
+  const safe = await run({
+    'src/db.ts': `export const pub = 'sb_publishable_${rand(32)}';\nexport const doc = 'sb_secret_your_key_goes_here';\n`,
+  });
+  assert.equal(ids(safe, 'CTS030').length, 0);
+});
+
+test('P7: a comment naming dangerouslyAllowBrowser does not hide the real flag below it', async () => {
+  const body = 'export const c = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });\n';
+  const r = await run({ 'app/ai.ts': `// Never use dangerouslyAllowBrowser: true in production\n${body}` });
+  const hit = ids(r, 'CTS045');
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].line, 2, 'reported on the line that sets it');
+  // Only mentioned: in a comment, in a block comment and in a string.
+  const talk = await run({
+    'app/ai.ts':
+      "// dangerouslyAllowBrowser: true is forbidden here\n/* dangerouslyAllowBrowser: true */\nexport const m = 'dangerouslyAllowBrowser: true';\n",
+  });
+  assert.equal(ids(talk, 'CTS045').length, 0);
+});
+
+test('P8: a long licence header does not hide the use client directive', async () => {
+  const header = `/*\n${' * Licensed under the MIT licence; see the LICENSE file in the project root.\n'.repeat(12)} */\n// second comment\n`;
+  assert.ok(header.length > 800);
+  const r = await run({
+    'app/a.tsx': `${header}"use client";\nexport default function A() {\n  return <p>{process.env.STRIPE_SECRET_KEY}</p>;\n}\n`,
+  });
+  assert.equal(ids(r, 'CTS033').length, 1);
+  // A header that only talks about the directive, on a server file, is not one.
+  const server = await run({
+    'app/a.tsx': `${header}// not a 'use client' file\nexport const s = process.env.STRIPE_SECRET_KEY;\n`,
+  });
+  assert.equal(ids(server, 'CTS033').length, 0);
+  // A string deep in the body is an expression, not a directive.
+  const late = await run({
+    'app/a.tsx': `${header}import x from 'x';\nexport const mode = x ? 'a' : 'b';\n'use client';\nexport const s = process.env.STRIPE_SECRET_KEY;\n`,
+  });
+  assert.equal(ids(late, 'CTS033').length, 0);
+});
