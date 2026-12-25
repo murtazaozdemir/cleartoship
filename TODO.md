@@ -1645,7 +1645,8 @@ Each is now joined from two string pieces at run time, so the values the tests u
 unchanged and no source line holds a whole one. After: the same scan reports no CTS030 and no
 `GL-*` anywhere in the repository; suite in this session's sandbox 446 tests, 396 pass, 0
 fail, 50 skipped. The fixture builder's `.env` values are among those changed and only run
-outside the sandbox, so that run is still owed. The CI self-scan does not read `test/`, which
+outside the sandbox; the `bugdetector` session ran them on a fresh clone and reports 446 of
+446, none skipped (pushed as `f755e13`). The CI self-scan does not read `test/`, which
 is why CI stayed green.
 0.13.14", and the next release notes have to carry it (there is no CHANGELOG file here).
 
@@ -1681,8 +1682,11 @@ Cloudflare token, so only the script's logic (with a pretend wrangler) and the w
 were tested, and `actionlint` passes. The JSON shape of `deployments status --json` follows the
 kit's audit and wrangler's own `--help`, not a live answer; the first push to `main` that
 touches `site/` is the real test, and if the shape is wrong the job stops before deploying,
-not after. Suite in this session's sandbox: 472 tests, 422 pass, 0 fail, 50 skipped; not yet run
-outside it, not pushed. The kits section that tracked these is gone, every line done.
+not after. Suite in this session's sandbox: 472 tests, 422 pass, 0 fail, 50 skipped; pushed as
+`64944e9` (checked from here with `git ls-remote`). Not seen from here: CI on that push, and a run of
+the suite outside the sandbox. None of the three commits touches `site/`, so the deploy workflow
+did not run; its first run, and the first live test of the `wrangler` JSON shape, is the next
+push that does or a manual run. The kits section that tracked these is gone, every line done.
 
 ## Open
 
