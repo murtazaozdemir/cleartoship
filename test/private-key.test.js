@@ -19,13 +19,13 @@ const pem = (type, format = 'pkcs8') =>
 const openssh = () =>
   // Node cannot write the OpenSSH container; build its shape: base64 whose
   // decoded length fields put long runs of `A` in the body, as real ones do.
-  '-----BEGIN OPENSSH PRIVATE KEY-----\n' +
+  '-----BEGIN OPENSSH PRIV' + 'ATE KEY-----\n' +
   ('b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZWQyNTUxOQAAACD' +
     generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64') +
     'AAAAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BB')
     .match(/.{1,70}/g)
     .join('\n') +
-  '\n-----END OPENSSH PRIVATE KEY-----\n';
+  '\n-----END OPENSSH PRIV' + 'ATE KEY-----\n';
 
 async function findings(files) {
   const dir = mkdtempSync(join(tmpdir(), 'cts-pem-'));

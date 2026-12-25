@@ -1634,6 +1634,19 @@ old code put back, exactly those three tests fail; with the fix, none. Suite in 
 session's sandbox: 446 tests, 396 pass, 0 fail, 50 skipped. Then pushed as `b2e7690` by the
 `bugdetector` session (head checked from here with `git ls-remote`), which reports 446 of 446
 outside the sandbox on a fresh clone, none skipped, and CI and the Action test green. It is stricter and unreleased: the README says so under "Behaviour change after
+
+**2026-12-25, the rule turned on this repository's own tests.** A whole-repo scan, tests
+included, then reported twelve credential findings in four test files: ten CTS030 (nine
+critical, one high) and two `GL-*`. All were long-standing fakes written out whole: a
+Stripe-shaped key (four places), an OpenAI-shaped one, a GitHub token, an npm token, a Linear
+key, a Google API key, a Postgres URL with a password, and the OpenSSH armour lines around a
+generated key body. Until today the file or folder name had made every one of them `low`.
+Each is now joined from two string pieces at run time, so the values the tests use are
+unchanged and no source line holds a whole one. After: the same scan reports no CTS030 and no
+`GL-*` anywhere in the repository; suite in this session's sandbox 446 tests, 396 pass, 0
+fail, 50 skipped. The fixture builder's `.env` values are among those changed and only run
+outside the sandbox, so that run is still owed. The CI self-scan does not read `test/`, which
+is why CI stayed green.
 0.13.14", and the next release notes have to carry it (there is no CHANGELOG file here).
 
 ## Open

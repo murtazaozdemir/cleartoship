@@ -55,12 +55,12 @@ export function buildFixtures() {
     [
       'NEXT_PUBLIC_SUPABASE_URL=https://abcdefghijklmnop.supabase.co',
       `SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${payload}.dGhpc19pc19hX2Zha2Vfc2lnbmF0dXJlXzEyMw`,
-      'STRIPE_SECRET_KEY=sk_live_51NqAbCdEfGhIjKlMnOpQrStU',
-      'OPENAI_API_KEY=sk-proj-A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8',
+      'STRIPE_SECRET_KEY=sk_' + 'live_51NqAbCdEfGhIjKlMnOpQrStU',
+      'OPENAI_API_KEY=sk-' + 'proj-A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8',
       // Providers covered only by the vendored gitleaks ruleset, not by the
       // hand-written patterns — these exercise that path and its entropy gate.
-      'NPM_TOKEN=npm_7Kq2Xw9ZbR4tYn6Vm1Pj8Ld3Hs5Gf0Ec7Ua2',
-      'LINEAR_KEY=lin_api_9Wq4Zt7Yr2Nk6Bv1Xm8Pd3Lc5Hj0Gf7Se4Ua2Qi6R',
+      'NPM_TOKEN=npm' + '_7Kq2Xw9ZbR4tYn6Vm1Pj8Ld3Hs5Gf0Ec7Ua2',
+      'LINEAR_KEY=lin' + '_api_9Wq4Zt7Yr2Nk6Bv1Xm8Pd3Lc5Hj0Gf7Se4Ua2Qi6R',
       '',
     ].join('\n'),
   );
@@ -75,7 +75,7 @@ export function buildFixtures() {
     [
       "// A copy of somebody else's project, kept for reference. Not ours, not",
       '// shipped, not in git — and every finding in here is noise.',
-      "export const stripe = 'sk_live_51NqAbCdEfGhIjKlMnOpQrStU'",
+      "export const stripe = 'sk_" + "live_51NqAbCdEfGhIjKlMnOpQrStU'",
       'export function run(cmd: string) {',
       '  return eval(cmd)',
       '}',
@@ -85,7 +85,7 @@ export function buildFixtures() {
   writeFileSync(
     join(INDIRECT, 'settings.local.json'),
     JSON.stringify(
-      { note: 'matched by *.local.json', token: 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8' },
+      { note: 'matched by *.local.json', token: 'ghp' + '_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8' },
       null,
       2,
     ) + '\n',
@@ -96,7 +96,7 @@ export function buildFixtures() {
   // sitting in an ignored file is on your disk either way.
   writeFileSync(
     join(INDIRECT, '.env'),
-    ['STRIPE_SECRET_KEY=sk_live_51NqAbCdEfGhIjKlMnOpQrStU', ''].join('\n'),
+    ['STRIPE_SECRET_KEY=sk_' + 'live_51NqAbCdEfGhIjKlMnOpQrStU', ''].join('\n'),
   );
 
   // Two symlinks the walk has to refuse. `escape` leaves the fixture entirely —

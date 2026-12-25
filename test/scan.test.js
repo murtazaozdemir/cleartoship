@@ -732,7 +732,7 @@ test('a built-in pattern is not double-reported by a gitleaks rule', { skip: NO_
 
 test('entropy scoring separates real keys from filler', async () => {
   const { shannonEntropy } = await import('../dist/utils/entropy.js');
-  assert.ok(shannonEntropy('npm_7Kq2Xw9ZbR4tYn6Vm1Pj8Ld3Hs5Gf0Ec7Ua2') > 4);
+  assert.ok(shannonEntropy('npm' + '_7Kq2Xw9ZbR4tYn6Vm1Pj8Ld3Hs5Gf0Ec7Ua2') > 4);
   assert.ok(shannonEntropy('aaaaaaaaaaaaaaaaaaaaaaaa') < 1);
   assert.ok(shannonEntropy('your_api_key_here') < 4);
   assert.equal(shannonEntropy(''), 0);
@@ -980,7 +980,7 @@ const VULNERABLE_ROUTE = [
   // A hardcoded secret (CTS030) rather than the missing auth check itself
   // (CTS001) — this fixture is a proxy for "was this file/directory actually
   // opened", not a test of the Server Actions suite.
-  "const STRIPE_KEY = 'sk_live_51NqAbCdEfGhIjKlMnOpQrStU';",
+  "const STRIPE_KEY = 'sk_" + "live_51NqAbCdEfGhIjKlMnOpQrStU';",
   'export async function POST(req: Request) {',
   '  const body = await req.json();',
   '  const db = createClient(process.env.URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);',
@@ -1219,7 +1219,7 @@ test('a secret in a client component is worse than the same secret on the server
   // The branch that was supposed to do this read
   // `clientComponent && severity === 'critical' ? 'critical' : severity`,
   // whose two arms are the same value, so it never raised anything.
-  const key = 'AIzaSyD9fT2kQ7pLm4Rv8XcW1nB3hJ6yU0oE5aZ';
+  const key = 'AI' + 'zaSyD9fT2kQ7pLm4Rv8XcW1nB3hJ6yU0oE5aZ';
   const root = await tempProject({
     'package.json': '{"name":"x"}\n',
     'app/Widget.tsx': `'use client';\nconst k = "${key}";\nexport default () => k;\n`,

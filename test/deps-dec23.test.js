@@ -202,7 +202,7 @@ test('a Postgres password that only contains "secret" or "password" is still a l
   const { isPlaceholderDbPassword: placeholder } = await import('../dist/scanners/secret-placeholders.js');
   for (const p of ['[YOUR-PASSWORD]', 'mysecretpassword', 'password123', 'change_me', 'postgres', '<password>']) assert.ok(placeholder(p), p);
   for (const p of ['Prod-Secret-9fK2xq', 'xPasswordy81', 's3cretpassword']) assert.ok(!placeholder(p), p);
-  const root = project({ 'lib/db.ts': "export const url = 'postgres://app:Prod-Secret-9fK2xqW7@db.acmecorp-prod.net:5432/app'\n" });
+  const root = project({ 'lib/db.ts': "export const url = 'postgres://app:Prod-Secret-" + "9fK2xqW7@db.acmecorp-prod.net:5432/app'\n" });
   const r = await scan({ root, offline: true, noCommunity: true });
   assert.ok(r.findings.some((f) => /postgres|database/i.test(f.title)), r.findings.map((f) => f.id + ' ' + f.title).join('; '));
 });
