@@ -1612,6 +1612,12 @@ and `0430a8e` is now `08590e2`, the same trees but for those three lines. Suite 
 rewrite, in this session's sandbox: 445 tests, 395 pass, 0 fail, 50 skipped. The two
 out-of-sandbox runs above were on the old ids and have to be repeated on the new ones.
 
+**2026-12-25, pushed.** `main` on GitHub is at `360262c`, checked from this session with
+`git ls-remote`. The `bugdetector` session pushed it after a fresh single-branch clone passed
+445 of 445 outside the sandbox with none skipped, and reports CI and the Action integration
+test green; those three are reported to this session, not seen by it. Still open: whether a
+file's own name (`*.test.*`, `.env.example`, `README`) should keep demoting a secret to low.
+
 ## Open
 
 - **Self-audit 2026-12-23: 44 reproduced defects.** Every item was reproduced on a fixture with the
