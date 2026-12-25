@@ -2185,10 +2185,6 @@ is **deleted** when its fix and a test that fails without the fix are committed;
   through the community rule VG003 — with `--no-community` it is LOW and exit 0 too. Whether a
   docs-like folder should downgrade at all, or only at the project's top level, or never under a
   router directory, changes documented behaviour: Murtaza decides before this is touched.
-- **P2 — FN.** The fixture judgement is made on the path relative to the current folder, not to
-  the project. `examples/shop/src/pay.ts` with a live Stripe key: scanned as `examples/shop` from
-  its parent, or by absolute path from `/`, it is LOW, CLEAR TO SHIP, exit 0; with `-C
-  examples/shop`, or from inside it, CRITICAL, exit 1. Same project, same file.
 - **P3 — FN.** The directory walk passes over a file type it does not read without counting or
   naming it. A project holding only `src/Pay.java` with a live key, one holding an extensionless
   `scripts/deploy` plus `.properties` and `.ini` files with keys, and an empty directory all give

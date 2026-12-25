@@ -150,3 +150,32 @@ test('P6: no tracked symlink points at an absolute path', (t) => {
     .filter((l) => l.target.startsWith('/'));
   assert.deepEqual(absolute, []);
 });
+
+test('P2: a project named by path is judged the same from any folder', () => {
+  const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+  const json = (cwd, ...args) => {
+    const r = spawnSync(process.execPath, [cli, ...args, '--offline', '--no-community', '--json'], { cwd, encoding: 'utf8' });
+    return { status: r.status, findings: JSON.parse(r.stdout).findings.filter((f) => f.id === 'CTS030') };
+  };
+  const source = `export const k = 'sk_live_${rand(28)}';\n`;
+  // A folder of projects, not a project: no manifest, no repository.
+  const shelf = project({ 'examples/shop/src/pay.ts': source });
+  const shop = join(shelf, 'examples', 'shop');
+  const views = {
+    'from inside': json(shop),
+    'with -C': json(shelf, '-C', 'examples/shop'),
+    'by relative path from the parent': json(shelf, 'examples/shop'),
+    'by absolute path from elsewhere': json(project({}), shop),
+  };
+  for (const [how, r] of Object.entries(views)) {
+    assert.equal(r.status, 1, how);
+    assert.deepEqual(r.findings.map((f) => [f.severity, f.file]), [['critical', 'src/pay.ts']], how);
+  }
+  // Inside a real project a subtree stays a subtree: the root does not move to it.
+  const repo = project({ 'package.json': '{"name":"x","version":"1.0.0"}', 'packages/shop/src/pay.ts': source });
+  const sub = json(repo, 'packages/shop');
+  assert.deepEqual(sub.findings.map((f) => [f.severity, f.file]), [['critical', 'packages/shop/src/pay.ts']]);
+  // Two paths are never a root.
+  const two = json(shelf, 'examples/shop', 'examples');
+  assert.equal(two.findings[0].file, 'examples/shop/src/pay.ts');
+});

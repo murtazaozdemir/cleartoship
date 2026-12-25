@@ -335,7 +335,7 @@ Every flag:
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `[paths...]` | whole project | Files or directories to scan. A single directory outside the current one is treated as the project root. |
+| `[paths...]` | whole project | Files or directories to scan. A single directory is treated as the project root, unless the current folder is itself a project (it holds a manifest or is inside a git repository) that contains it. |
 | `-C, --cwd <dir>` | current directory | Project root: framework detection, `.gitignore` and reported paths all hang off it. |
 | `--fail-on <severity>` | `critical` | Exit 1 when any finding is at or above `critical`, `high`, `medium` or `low`. `none` always exits 0. |
 | `--allow-incomplete` | off | Exit 0 instead of 3 when a check could not finish (see [Exit codes](#exit-codes)). |

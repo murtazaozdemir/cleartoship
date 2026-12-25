@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Command, Option, CommanderError } from 'commander';
-import { writeFileSync, readFileSync, statSync } from 'node:fs';
+import { writeFileSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import pc from 'picocolors';
@@ -39,12 +39,30 @@ if (version === '0.0.0') {
  * `../../../tmp/x/app/page.tsx` — accurate, unreadable, and impossible to click
  * in an editor.
  *
- * Only a lone directory argument that lies outside the cwd is promoted. Several
- * paths, a file, or a path inside the current project all keep the cwd as root:
- * `cleartoship app supabase` must not re-root at `app/`, because framework
- * detection and `.gitignore` resolution both hang off the project's own
- * `package.json`. An explicit `--cwd` always wins.
+ * Only a lone directory argument is promoted, and not one inside the current
+ * project. Several paths, a file, or a path inside the current project all keep
+ * the cwd as root: `cleartoship app supabase` must not re-root at `app/`,
+ * because framework detection and `.gitignore` resolution both hang off the
+ * project's own `package.json`. An explicit `--cwd` always wins.
+ *
+ * "Inside the cwd" is not "inside the current project". From a folder that
+ * holds several projects, or from `/` with an absolute path, the cwd is no
+ * project at all, and rooting there judged every file by the names of the
+ * folders above the project: `examples/shop/src/pay.ts` was a file under
+ * `examples/`, so a live key in it was a fixture's, low, and the run was clear,
+ * while `-C examples/shop` called the same key critical.
  */
+const MANIFESTS = ['package.json', 'pyproject.toml', 'requirements.txt', 'go.mod', 'Cargo.toml', 'Gemfile', 'composer.json'];
+
+/** Whether a directory is a project: it holds a manifest, or it is inside a git repository. */
+function isProject(dir: string): boolean {
+  if (MANIFESTS.some((m) => existsSync(join(dir, m)))) return true;
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    if (existsSync(join(at, '.git'))) return true;
+    if (dirname(at) === at) return false;
+  }
+}
+
 export function resolveRoot(
   cwd: string,
   paths: string[],
@@ -55,7 +73,7 @@ export function resolveRoot(
 
   const candidate = resolve(cwd, only);
   const inside = !relative(cwd, candidate).startsWith('..') && !isAbsolute(relative(cwd, candidate));
-  if (inside) return { root: cwd, paths };
+  if (inside && (candidate === resolve(cwd) || isProject(cwd))) return { root: cwd, paths };
 
   try {
     if (!statSync(candidate).isDirectory()) return { root: cwd, paths };
