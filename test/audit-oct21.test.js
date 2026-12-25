@@ -334,7 +334,7 @@ test('RLS findings in a test fixture are reduced and say so; migrations are not'
   assert.equal(migrationFinding[0].severity, 'critical');
 });
 
-test('a secret in a Go test file is reduced; one in testdata/ is not, since 2026-12-25', async () => {
+test('a secret in a Go test file or in testdata/ is not reduced, since 2026-12-25', async () => {
   const root = project({
     'package.json': '{"name":"go"}',
     'detect/detect_test.go': `package detect\n\nconst key = "${STRIPE_LIVE}"\n`,
@@ -343,11 +343,11 @@ test('a secret in a Go test file is reduced; one in testdata/ is not, since 2026
   const result = await run(root);
   const cts030 = byId(result, 'CTS030');
   assert.equal(cts030.length, 2);
-  // `_test.go` is the file saying what it is. `testdata/` is a folder name, and a folder
-  // name no longer demotes a credential value (TODO.md, 2026-12-25).
+  // Neither a folder name nor the file's own name demotes a credential value any more
+  // (TODO.md, 2026-12-25).
   assert.deepEqual(
     Object.fromEntries(cts030.map((f) => [f.file, f.severity])),
-    { 'detect/detect_test.go': 'low', 'testdata/config/sample.txt': 'critical' },
+    { 'detect/detect_test.go': 'critical', 'testdata/config/sample.txt': 'critical' },
   );
   // The community scanner places by its own path classifier (utils/paths.ts),
   // which had the same blind spot — the two definitions drift in step.

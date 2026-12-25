@@ -1615,8 +1615,25 @@ out-of-sandbox runs above were on the old ids and have to be repeated on the new
 **2026-12-25, pushed.** `main` on GitHub is at `360262c`, checked from this session with
 `git ls-remote`. The `bugdetector` session pushed it after a fresh single-branch clone passed
 445 of 445 outside the sandbox with none skipped, and reports CI and the Action integration
-test green; those three are reported to this session, not seen by it. Still open: whether a
-file's own name (`*.test.*`, `.env.example`, `README`) should keep demoting a secret to low.
+test green; those three are reported to this session, not seen by it.
+
+**2026-12-25, after the push: a file's own name no longer demotes a secret either.** The
+folder fix had left one demotion standing: a credential in `pay.test.ts`, `pay_test.go`,
+`conftest.py`, `.env.example` or `README.md` was `low`, on the file's name alone. Decided the
+same way as the folders: a real-looking value is full severity in every file, and the one
+test of "looks real" is the placeholder test that already ran before any of this
+(`isPlaceholder` in `secrets.ts`), which drops a stand-in outright. So the name check
+(`isFixtureFileName`, and the `.example`/`.sample`/`.template` test beside it) is deleted, not
+re-pointed, and so is the "severity is reduced" sentence in CTS030 and `GL-*` details. One new
+test: a run-time-built Stripe-shaped key in each of twelve file names (`*.test.*`, `*.spec.*`,
+`*.stories.*`, `*.fixture.*`, `_test.go`, `test_*.py`, `conftest.py`, `.env.example`,
+`.env.sample`, `README.md`, `CHANGELOG.md`, `docs/setup.md`) is critical and exits 1; three
+stand-ins in the same files report nothing and exit 0; an ordinary file and a local database
+URL are as before. Two older tests asserted the `low` and were changed to `critical`. With the
+old code put back, exactly those three tests fail; with the fix, none. Suite in this
+session's sandbox: 446 tests, 396 pass, 0 fail, 50 skipped. Not yet run outside the sandbox,
+not pushed. It is stricter and unreleased: the README says so under "Behaviour change after
+0.13.14", and the next release notes have to carry it (there is no CHANGELOG file here).
 
 ## Open
 

@@ -239,12 +239,12 @@ test('P1: a folder name does not demote a secret, under a route root or anywhere
 
   // A folder name demotes nowhere, route root or not (decided 2026-12-25)...
   const folders = ['tests/setup.ts', 'test/fixtures/shop/app/page.tsx', 'docs/guide/setup.ts', 'examples/basic/index.ts', 'src/doc/index.ts', 'demo/server.ts'];
-  // ...but a file that is itself named a test or prose still does.
+  // ...and neither does the file's own name (decided the same day, after the folders).
   const names = ['app/__tests__/page.test.tsx', 'app/billing/page.spec.tsx', 'src/pay.stories.tsx', 'README.md'];
   const both = await run(Object.fromEntries([...folders, ...names].map((f) => [f, `const k = 'sk_live_${rand(28)}';\n`])));
   assert.deepEqual(
     Object.fromEntries(ids(both, 'CTS030').map((f) => [f.file, f.severity])),
-    Object.fromEntries([...folders.map((f) => [f, 'critical']), ...names.map((f) => [f, 'low'])]),
+    Object.fromEntries([...folders, ...names].map((f) => [f, 'critical'])),
   );
 });
 
@@ -320,4 +320,37 @@ test('P1: a real-shaped AWS key under specs/ is critical and fails the run; an o
     assert.equal(r.status, 0, `${file}: ${r.stdout.slice(0, 400)}`);
     assert.deepEqual(JSON.parse(r.stdout).findings.filter((f) => f.id === 'CTS030'), []);
   }
+});
+
+test("a file's own name does not demote a real-looking secret; a stand-in is still not reported", async () => {
+  const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+  const at = (dir) => spawnSync(process.execPath, [cli, '-C', dir, '--offline', '--no-community', '--json'], { encoding: 'utf8' });
+  const names = [
+    'src/pay.test.ts', 'src/pay.spec.ts', 'src/Pay.stories.tsx', 'src/pay.fixture.ts', 'pkg/pay_test.go',
+    'svc/test_pay.py', 'svc/conftest.py', '.env.example', '.env.sample', 'README.md', 'CHANGELOG.md', 'docs/setup.md',
+  ];
+  const line = (file, value) => (/\.env|\.md$/.test(file) ? `STRIPE_SECRET_KEY=${value}\n` : /\.py$/.test(file) ? `key = "${value}"\n` : /\.go$/.test(file) ? `package pay\n\nconst key = "${value}"\n` : `export const key = '${value}';\n`);
+  for (const file of names) {
+    const real = at(project({ [file]: line(file, `sk_live_${rand(28)}`) }));
+    const hit = JSON.parse(real.stdout).findings.filter((f) => f.id === 'CTS030');
+    assert.deepEqual(hit.map((f) => [f.file, f.severity]), [[file, 'critical']], file);
+    assert.equal(real.status, 1, file);
+    assert.doesNotMatch(hit[0].detail, /severity is reduced/);
+
+    // The same file holding a stand-in: nothing to report, exit 0.
+    for (const fake of ['sk_live_your_key_goes_here_please', `sk_live_${'X'.repeat(24)}`, `sk_live_${'EXAMPLE'.repeat(3)}00`]) {
+      const r = at(project({ [file]: line(file, fake) }));
+      assert.equal(r.status, 0, `${file} ${fake}: ${r.stdout.slice(0, 300)}`);
+      assert.deepEqual(JSON.parse(r.stdout).findings.filter((f) => f.id === 'CTS030'), []);
+    }
+  }
+  // An ordinary file is as it was: real is critical, a local database URL is low.
+  const plain = await run({
+    'src/config.ts': `export const key = 'sk_live_${rand(28)}';\n`,
+    'src/db.ts': `export const u = 'postgres://dev:${rand(16)}@localhost:5432/app';\n`,
+  });
+  assert.deepEqual(
+    Object.fromEntries(ids(plain, 'CTS030').map((f) => [f.file, f.severity])),
+    { 'src/config.ts': 'critical', 'src/db.ts': 'low' },
+  );
 });

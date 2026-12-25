@@ -550,14 +550,16 @@ only when it applies to the project (a repo with no Next.js or SQL skips those).
   finish. Findings at or above `--fail-on` still exit 1 first, and `--fail-on none` exits 0.
   If you would rather an npm or OSV outage never blocks a deploy, pass `--allow-incomplete`
   (the report still says what was not checked) or run `--offline`.
-- **A folder name does not make a secret safe.** A real-looking credential is reported at full
-  severity wherever it sits: `tests/`, `fixtures/`, `docs/`, `examples/`, `src/api/v1/specs/`.
-  A key that works is burned wherever it was committed, and `app/docs/page.tsx` is the page at
-  `/docs`. What is reported at `low` instead: a file whose own name says it is a test, an
-  example or prose (`pay.test.ts`, `.env.example`, `README.md`), and a connection string to a
-  local database. Obvious stand-ins (`AKIAIOSFODNN7EXAMPLE`, `xxxxxxxx`, `your-key-here`) and
-  commented-out `#` lines are not reported at all. Through 0.13.14 a folder named `tests`, `docs`,
-  `demo` or `specs` at any depth demoted every credential under it.
+- **Neither a folder name nor a file name makes a secret safe.** A real-looking credential is
+  reported at full severity wherever it sits: `tests/`, `docs/`, `src/api/v1/specs/`, and also
+  `pay.test.ts`, `.env.example` and `README.md`. A key that works is burned wherever it was
+  committed, and `app/docs/page.tsx` is the page at `/docs`. Obvious stand-ins
+  (`AKIAIOSFODNN7EXAMPLE`, `xxxxxxxx`, `your-key-here`) and commented-out `#` lines are not
+  reported at all, in any file, and a connection string to a local database is `low`.
+  **Behaviour change after 0.13.14:** through that version a folder named `tests`, `docs`, `demo`
+  or `specs` at any depth, and a file named as a test, an example or prose, demoted every
+  credential in it to `low`. A test suite that carries realistic fake keys will now be flagged:
+  build such values at run time, or use an obvious stand-in.
 - **Where a file lives changes what a finding costs.** CTS024 already separated a
   CVE that ships from one that only ever runs on your machine; the same reasoning
   now covers the rules that read code. An interpolated query in `scripts/`, a

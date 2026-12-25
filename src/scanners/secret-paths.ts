@@ -22,19 +22,3 @@ export function isFixturePath(relPath: string): boolean {
   if (!NON_PRODUCTION_PATH.test(relPath)) return false;
   return PROSE_FILE.test(relPath) || pathClass(relPath) !== 'production';
 }
-
-const FIXTURE_FILE_NAME =
-  /\.(test|spec|stories|fixture)\.[a-z]+$|_test\.go$|(^|\/)(test_[^/]*\.py|conftest\.py)$|(^|\/)(README|CHANGELOG|CONTRIBUTING)/i;
-
-/**
- * Whether a credential *value* in this file may be reported at `low`. Decided
- * 2026-12-25: a folder name never demotes a real-looking secret, inside a route
- * root or out of it. `src/api/v1/specs/handler.ts` is a handler, `demo/` is
- * often what is deployed, and a key that works is burned wherever it was
- * committed. Obviously fake values never get this far (the placeholder test
- * drops them). What still demotes is the file's own name saying it is a test,
- * an example or prose: `pay.test.ts`, `.env.example`, `README.md`.
- */
-export function isFixtureFileName(relPath: string): boolean {
-  return FIXTURE_FILE_NAME.test(relPath);
-}
