@@ -1573,7 +1573,10 @@ suite before); two fixture symlinks with this machine's absolute path are no lon
 Twelve tests in `test/pilot-dec25.test.js`, each seen failing before its fix, each with a
 look-alike that must keep its old result. 352 of 361 pass locally; the other 9 are the
 sandbox-only `.env` failures, which means `scan.test.js` and `server-actions.test.js` have not
-run against any of this. One run outside the sandbox is owed before a push.
+run against any of this.
+That run was then made by the `bugdetector` session, outside the sandbox, on a fresh clone at
+`97335e6`: it reports 442 tests, 442 pass, both files included. Reported to this session, not
+seen by it. Anything committed after `97335e6` that touches code needs the same run again.
 
 ## Open
 
@@ -2212,9 +2215,6 @@ is **deleted** when its fix and a test that fails without the fix are committed;
   `src/doc/index.ts` are still LOW, CLEAR TO SHIP, exit 0. Whether `specs/`, `docs/`, `demo/` and
   the rest should demote a credential only at the project's top level, or not at all, changes
   the documented "test fixtures are not breaches" behaviour: Murtaza decides.
-- **Before these are pushed:** run `npm test` once outside the sandbox. The session that made
-  the fixes cannot create a file named `.env`, so 9 tests, `scan.test.js` and
-  `server-actions.test.js` among them, did not run against any of the commits `244812d`…HEAD.
 
 ## Later — recorded, not being worked on
 
