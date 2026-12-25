@@ -15,7 +15,7 @@ import {
 import { matcherFor } from './community.js';
 import { PLACEHOLDER_STRONG, pemBlockIsPlaceholder } from './secret-values.js';
 import { PUBLIC_BY_DESIGN, SECRETY_NAME, isServerSecretName } from './secret-names.js';
-import { isFixturePath } from './secret-paths.js';
+import { isFixturePath, isFixtureFileName } from './secret-paths.js';
 import { isPlaceholderDbPassword } from './secret-placeholders.js';
 
 interface Pattern {
@@ -375,6 +375,7 @@ export const secretsScanner: Scanner = {
       if (source === null) continue;
       const isExample = /\.(example|sample|template)$/.test(relPath) || /\.env\.example/.test(relPath);
       const fixtureFile = isFixturePath(relPath);
+      const fixtureName = isFixtureFileName(relPath); // what may demote a credential *value*
       filesScanned++;
       const suppress = new Suppressions(source, relPath);
       const clientComponent = isClientModule(source);
@@ -423,7 +424,7 @@ export const secretsScanner: Scanner = {
           // key in the bundle is a real leak and not a critical one, and
           // overstating it is the failure this project exists to avoid.
           let severity: Severity =
-            isExample || fixtureFile
+            isExample || fixtureName
               ? 'low'
               : clientComponent
                 ? promote(pattern.severity)
@@ -445,11 +446,9 @@ export const secretsScanner: Scanner = {
                 : 'Anything committed to git is recoverable from history even after you delete the line. ') +
               (pattern.note ?? '') +
               (localDb ? ' It points at a local database, so this is a development credential and is reported at low.' : '') +
-              (isExample
-                ? ' (This looks like an example file, so the severity is reduced — confirm the value is not real.)'
-                : fixtureFile
-                  ? ' (This path looks like tests or docs, so the severity is reduced — confirm the value is not real.)'
-                  : ''),
+              (isExample || fixtureName
+                ? ' (The file is named as an example, a test or prose, so the severity is reduced — confirm the value is not real.)'
+                : ''),
             fix:
               'Move the value into an environment variable that is only read server-side, rotate the key ' +
               'at the provider (assume it is burned), and purge it from git history if it was ever committed.',
@@ -509,7 +508,7 @@ export const secretsScanner: Scanner = {
 
           result.findings.push({
             id: findingId,
-            severity: isExample || fixtureFile ? 'low' : clientComponent ? promote('high') : 'high',
+            severity: isExample || fixtureName ? 'low' : clientComponent ? promote('high') : 'high',
             title: `Hardcoded credential (${rule.id})`,
             detail:
               rule.description +
@@ -519,8 +518,8 @@ export const secretsScanner: Scanner = {
               (clientComponent
                 ? ' This file is a client component, so the value ships in the browser bundle.'
                 : '') +
-              (isExample || fixtureFile
-                ? ' (Path looks like an example, test or docs file, so the severity is reduced.)'
+              (isExample || fixtureName
+                ? ' (The file is named as an example, a test or prose, so the severity is reduced.)'
                 : ''),
             fix:
               'Rotate this credential at the provider — assume it is burned — then move it to an ' +

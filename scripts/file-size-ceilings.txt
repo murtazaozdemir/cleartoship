@@ -64,7 +64,7 @@
 1022 src/scanners/dependencies.ts
 986 src/scanners/community-guards.ts
 890 src/scanners/agent-logic.ts
-797 src/scanners/secrets.ts
+796 src/scanners/secrets.ts
 757 src/utils/gitignore.ts
 579 src/utils/files.ts
 568 src/report.ts

@@ -225,7 +225,7 @@ test('P3: from the command line, a project with nothing readable exits 3, not 0'
   assert.equal(spawnSync(process.execPath, [cli, '-C', dir, '--offline', '--allow-incomplete']).status, 0);
 });
 
-test('P1: under a route root, docs / examples / demo are URL segments and a secret there is not a fixture', async () => {
+test('P1: a folder name does not demote a secret, under a route root or anywhere else', async () => {
   const secrets = {
     'app/docs/page.tsx': `export const k = 'xoxb-${Date.now()}-${rand(24)}';\n`,
     'app/examples/route.ts': `export const u = 'postgres://admin:${rand(20)}@db.prod-cluster.aws.com:5432/app';\n`,
@@ -237,15 +237,15 @@ test('P1: under a route root, docs / examples / demo are URL segments and a secr
   const got = Object.fromEntries(ids(r, 'CTS030').map((f) => [f.file, f.severity]));
   assert.deepEqual(got, Object.fromEntries(Object.keys(secrets).map((f) => [f, 'critical'])));
 
-  // What is still a fixture: tests and fixtures anywhere, a test folder or file under a
-  // route root, docs and examples outside one, and a README.
-  const fixtures = {
-    'tests/setup.ts': 1, 'test/fixtures/shop/app/page.tsx': 1, 'app/__tests__/page.test.tsx': 1,
-    'app/billing/page.spec.tsx': 1, 'docs/guide/setup.ts': 1, 'examples/basic/index.ts': 1, 'README.md': 1,
-  };
-  const low = await run(Object.fromEntries(Object.keys(fixtures).map((f) => [f, `const k = 'sk_live_${rand(28)}';\n`])));
-  const lowGot = Object.fromEntries(ids(low, 'CTS030').map((f) => [f.file, f.severity]));
-  assert.deepEqual(lowGot, Object.fromEntries(Object.keys(fixtures).map((f) => [f, 'low'])));
+  // A folder name demotes nowhere, route root or not (decided 2026-12-25)...
+  const folders = ['tests/setup.ts', 'test/fixtures/shop/app/page.tsx', 'docs/guide/setup.ts', 'examples/basic/index.ts', 'src/doc/index.ts', 'demo/server.ts'];
+  // ...but a file that is itself named a test or prose still does.
+  const names = ['app/__tests__/page.test.tsx', 'app/billing/page.spec.tsx', 'src/pay.stories.tsx', 'README.md'];
+  const both = await run(Object.fromEntries([...folders, ...names].map((f) => [f, `const k = 'sk_live_${rand(28)}';\n`])));
+  assert.deepEqual(
+    Object.fromEntries(ids(both, 'CTS030').map((f) => [f.file, f.severity])),
+    Object.fromEntries([...folders.map((f) => [f, 'critical']), ...names.map((f) => [f, 'low'])]),
+  );
 });
 
 test('a run that exits 0 with high findings says they did not fail it', () => {
@@ -295,4 +295,29 @@ test('JVM source and config text are read for credentials', async () => {
     'pom.xml': '<project><modelVersion>4.0.0</modelVersion><artifactId>shop</artifactId></project>\n',
   });
   assert.deepEqual(quiet.findings.map((f) => `${f.id} ${f.file}`), []);
+});
+
+test('P1: a real-shaped AWS key under specs/ is critical and fails the run; an obviously fake one does not', () => {
+  const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+  const at = (dir, ...args) => spawnSync(process.execPath, [cli, '-C', dir, '--offline', '--json', ...args], { encoding: 'utf8' });
+  const aws = `AKIA${Array.from(randomBytes(16), (b) => 'ABCDEFGHJKLMNPQRSTUVWXYZ234567'[b % 30]).join('')}`;
+  const real = at(project({ 'src/api/v1/specs/handler.ts': `export const accessKeyId = '${aws}';\n` }));
+  assert.equal(real.status, 1);
+  const hit = JSON.parse(real.stdout).findings.filter((f) => f.id === 'CTS030');
+  assert.deepEqual(hit.map((f) => [f.severity, f.file]), [['critical', 'src/api/v1/specs/handler.ts']]);
+
+  // AWS's own published example key, runs of one character, and placeholders: in the same
+  // file, and in a production one, none of them blocks.
+  const fake = [
+    "export const a = 'AKIAIOSFODNN7EXAMPLE';",
+    `export const b = 'AKIA${'X'.repeat(16)}';`,
+    `export const c = 'AKIA${'0'.repeat(16)}';`,
+    "export const d = 'sk_live_your_key_goes_here_please';",
+    "export const e = '<your-key>';",
+  ].join('\n');
+  for (const file of ['src/api/v1/specs/handler.ts', 'src/config.ts']) {
+    const r = at(project({ [file]: `${fake}\n` }), '--no-community');
+    assert.equal(r.status, 0, `${file}: ${r.stdout.slice(0, 400)}`);
+    assert.deepEqual(JSON.parse(r.stdout).findings.filter((f) => f.id === 'CTS030'), []);
+  }
 });

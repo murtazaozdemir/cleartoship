@@ -1578,6 +1578,27 @@ That run was then made by the `bugdetector` session, outside the sandbox, on a f
 `97335e6`: it reports 442 tests, 442 pass, both files included. Reported to this session, not
 seen by it. Anything committed after `97335e6` that touches code needs the same run again.
 
+**2026-12-25, later: the decisions the pilot left open, built.** Relayed by `bugdetector` as
+Murtaza's, the same day. *A folder name no longer demotes a credential value, anywhere*: the
+morning's fix covered route roots only, and an AWS key in `src/api/v1/specs/handler.ts` was
+still `low`, exit 0. CTS030 and the gitleaks rules now demote only on the file's own name
+(`*.test.*`, `*.spec.*`, `_test.go`, `conftest.py`, `.env.example`, README and its kin); the
+name-based rules (CTS031, CTS040, CTS045) still use the folder judgement, since they report no
+value. One existing test pinned the old behaviour and was rewritten, not deleted:
+`testdata/config/sample.txt` is critical now, `detect_test.go` still low. The vendored VG003
+keeps its own placement (`low` under `specs/`), which no longer matters to the verdict because
+CTS030 holds it. Whether a *file* name should keep demoting was not part of the decision and is
+the one thing to confirm. *JVM source and config text are read*: `.java`, `.kt`, `.gradle`,
+`.properties`, `.ini`, `.cfg`, `.conf`, `.xml`, as text for the credential patterns. Found on
+the way and left alone: a quoted key on a `//` line is reported in every language, TypeScript
+included, because the comment test stops at the quote. *High findings that do not fail a run
+are said so* on stderr with the flag that would; the default gate moves to `high` only in a
+major version (under "Later"). *Tests that need a file named `.env` skip with that reason*
+where one cannot be made (`NO_DOTENV` in `fixture-setup.js`): 50 skip in this session's
+sandbox, 395 pass, none fail, where 9 used to fail and two files died at import. The pilot
+section is gone from this file because every line in it is done. Not yet run outside the
+sandbox: everything after `97335e6`. Nothing after `69eb30b` is pushed.
+
 ## Open
 
 - **Self-audit 2026-12-23: 44 reproduced defects.** Every item was reproduced on a fixture with the
@@ -2200,21 +2221,6 @@ seen by it. Anything committed after `97335e6` that touches code needs the same 
       allowlisted `curl`. Not in any git history today — the app C root is
       not a repo and `saas/.env.local` is correctly ignored — which is exactly
       why it is worth fixing before either folder becomes one.
-
-## 100x pilot findings (2026-12-24)
-
-Reported through `bugdetector` from a judge pass on a scratch clone at `69eb30b`. Every line
-below was reproduced here on 2026-12-25 with the built CLI and keys generated at run time. A line
-is **deleted** when its fix and a test that fails without the fix are committed; an empty section
-(heading gone) means all of it is done. What shipped is recorded under "Where this stands".
-
-- **P1 (rest) — FN, needs a decision.** The route-root half is fixed: under `app/` or `pages/`
-  a folder named `docs`, `examples`, `demo`, `samples` or `stories` is a URL segment, and a
-  credential there is no longer a fixture's. What is left is the same list matching at any depth
-  *outside* a route root: an AWS key in `src/api/v1/specs/handler.ts` and a live key in
-  `src/doc/index.ts` are still LOW, CLEAR TO SHIP, exit 0. Whether `specs/`, `docs/`, `demo/` and
-  the rest should demote a credential only at the project's top level, or not at all, changes
-  the documented "test fixtures are not breaches" behaviour: Murtaza decides.
 
 ## Later — recorded, not being worked on
 
