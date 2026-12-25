@@ -16,6 +16,7 @@ import { Suppressions } from '../dist/utils/suppress.js';
 import { queryOsv } from '../dist/utils/osv.js';
 import { maskSecret } from '../dist/utils/redact.js';
 import { mdSafe, termSafe } from '../dist/report.js';
+import { NO_DOTENV } from './fixture-setup.js';
 
 // Findings from the 2026-09-23 audit. Each test reproduces one of them; every
 // credential-shaped value is assembled at run time, never committed.
@@ -399,7 +400,7 @@ test('a string-literal token no longer hides a real finding end to end', async (
 
 // --- 11. secrets are masked in every rule's output --------------------------
 
-test('every finding quoting a credential shows it masked, not just CTS030', async () => {
+test('every finding quoting a credential shows it masked, not just CTS030', { skip: NO_DOTENV }, async () => {
   const envValue = 'Zx9kQ2mV7pL4rT8wN3bY6cH1';
   const root = project({
     'package.json': '{"name":"r","dependencies":{"next":"15.5.24"}}\n',

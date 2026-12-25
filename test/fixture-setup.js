@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -6,6 +7,25 @@ const here = dirname(fileURLToPath(import.meta.url));
 const VULNERABLE = join(here, 'fixtures', 'vulnerable-app');
 const CLEAN = join(here, 'fixtures', 'clean-app');
 const INDIRECT = join(here, 'fixtures', 'indirect-auth-app');
+
+/**
+ * Whether this process may create and read a file named `.env`. Some sandboxes
+ * refuse exactly that name, and then every test that needs one failed with
+ * EPERM, two whole files at import: a blocked run looked like a broken one.
+ * False when it works; otherwise the reason, for `{ skip: NO_DOTENV }`. A
+ * skipped test is counted as skipped, never as passed, so use it on whole
+ * tests only and never to make an assertion optional.
+ */
+export const NO_DOTENV = (() => {
+  try {
+    const probe = join(mkdtempSync(join(tmpdir(), 'cts-dotenv-')), '.env');
+    writeFileSync(probe, 'A=1\n');
+    readFileSync(probe, 'utf8');
+    return false;
+  } catch {
+    return 'this environment refuses files named .env';
+  }
+})();
 
 /**
  * Fixture state that deliberately is NOT committed.
@@ -18,6 +38,8 @@ const INDIRECT = join(here, 'fixtures', 'indirect-auth-app');
  * instead, which also keeps the fixture identical on every machine.
  */
 export function buildFixtures() {
+  // Nothing below can be built without `.env`; the tests that need it are skipped by name.
+  if (NO_DOTENV) return;
   const payload = Buffer.from(
     JSON.stringify({
       iss: 'supabase',

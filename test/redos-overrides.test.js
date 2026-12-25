@@ -13,6 +13,7 @@ import { scan } from '../dist/index.js';
 import { SUPERSEDED, WITHHELD } from '../dist/scanners/community-roster.js';
 import { LinearMatcher, matcherFor, linearInIrregexp, PATTERN_OVERRIDES, PATTERN_FIXES } from '../dist/scanners/community.js';
 import { GUARDVIBE_RULES } from '../dist/vendor/guardvibe/index.js';
+import { NO_DOTENV } from './fixture-setup.js';
 
 const byId = new Map(GUARDVIBE_RULES.map((r) => [r.id, r]));
 const effective = (id) => PATTERN_FIXES[id] ?? PATTERN_OVERRIDES[id] ?? byId.get(id).pattern;
@@ -207,7 +208,7 @@ test('the linear matcher finds exactly what V8 finds, on generated text, for eve
   assert.ok(withMatches > 500, `only ${withMatches} of ${compared} inputs matched anything`);
 });
 
-test('the linear matcher finds exactly what V8 finds on the fixture projects', () => {
+test('the linear matcher finds exactly what V8 finds on the fixture projects', { skip: NO_DOTENV }, () => {
   const root = fileURLToPath(new URL('./fixtures/', import.meta.url));
   const files = [];
   const walk = (dir) => {

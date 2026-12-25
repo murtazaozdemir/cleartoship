@@ -17,6 +17,7 @@ import { scan } from '../dist/index.js';
 import { languagesFor } from '../dist/utils/files.js';
 import { decodeText } from '../dist/utils/gitignore.js';
 import { resolveVersionsForTest } from '../dist/scanners/dependencies.js';
+import { NO_DOTENV } from './fixture-setup.js';
 
 /** A throwaway project from a { path: contents } map; Buffer values write raw bytes. */
 function project(files) {
@@ -35,7 +36,7 @@ const STRIPE_LIVE = ['sk', 'live', '51NqAbCdEfGhIjKlMnOpQrStU'].join('_');
 
 // --- text that decoded to mojibake and counted as scanned --------------------
 
-test('a UTF-16LE .env (PowerShell’s redirect encoding) still gives up its secrets', async () => {
+test('a UTF-16LE .env (PowerShell’s redirect encoding) still gives up its secrets', { skip: NO_DOTENV }, async () => {
   const text = `STRIPE_SECRET_KEY=${STRIPE_LIVE}\n`;
   const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
   const root = project({ '.env': le, '.gitignore': '.env\n' });
@@ -100,7 +101,7 @@ test('a secret in a .svelte, .vue or .astro file is found', async () => {
   assert.deepEqual(languagesFor('a/b.astro'), ['html']);
 });
 
-test('a .env directly inside a gitignored directory is still read', async () => {
+test('a .env directly inside a gitignored directory is still read', { skip: NO_DOTENV }, async () => {
   const root = project({
     'package.json': '{"name":"envdir"}',
     '.gitignore': 'secrets-dir/\n',

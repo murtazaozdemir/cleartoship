@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-import { buildFixtures } from './fixture-setup.js';
+import { buildFixtures, NO_DOTENV } from './fixture-setup.js';
 import { scan } from '../dist/index.js';
 import { splitStatements, normaliseTable, isAlwaysTrue, clauseAfter } from '../dist/utils/sql.js';
 import { editDistance, nearestPopular, POPULAR_NPM } from '../dist/data/popular.js';
@@ -35,7 +35,7 @@ const online = await fetch('https://registry.npmjs.org/zod', {
   signal: AbortSignal.timeout(5000),
 }).then((r) => r.ok, () => false);
 
-test('vulnerable fixture: reports every free-tier rule it is built to trigger', async () => {
+test('vulnerable fixture: reports every free-tier rule it is built to trigger', { skip: NO_DOTENV }, async () => {
   // The Server Actions, RLS and LLM/agent suites (CTS001-004, 010-019, 041-046,
   // 050-052, 080-085) are asserted in rls.test.js, server-actions.test.js and
   // agent-logic.test.js. This list is the dependency and secrets surface. CTS040
@@ -56,7 +56,7 @@ test('vulnerable fixture: reports every free-tier rule it is built to trigger', 
   }
 });
 
-test('vulnerable fixture: secrets are redacted in the reported snippet', async () => {
+test('vulnerable fixture: secrets are redacted in the reported snippet', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: VULNERABLE, offline: true });
   for (const f of result.findings.filter((f) => f.id === 'CTS030')) {
     assert.ok(f.snippet.includes('…'), `snippet should be redacted: ${f.snippet}`);
@@ -73,7 +73,7 @@ test('clean fixture: no findings at all', async () => {
   assert.ok(result.checks.every((c) => c.passed));
 });
 
-test('lockfile entries are judged as lockfile entries', async () => {
+test('lockfile entries are judged as lockfile entries', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: INDIRECT, offline: true });
   const lock = result.findings.filter((f) => f.file === 'package-lock.json');
 
@@ -90,7 +90,7 @@ test('lockfile entries are judged as lockfile entries', async () => {
   }
 });
 
-test('where a file lives changes what a finding in it costs', async () => {
+test('where a file lives changes what a finding in it costs', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: VULNERABLE, offline: true });
 
   // Build tooling: real finding, one step down, and the report says why.
@@ -111,7 +111,7 @@ test('where a file lives changes what a finding in it costs', async () => {
   );
 });
 
-test('raw-SQL helpers are judged on whether the values are bound', async () => {
+test('raw-SQL helpers are judged on whether the values are bound', { skip: NO_DOTENV }, async () => {
   const bad = await scan({ root: VULNERABLE, offline: true });
   assert.ok(
     bad.findings.some((f) => f.file === 'app/actions/raw-sql.ts' && f.id === 'VG433'),
@@ -124,7 +124,7 @@ test('raw-SQL helpers are judged on whether the values are bound', async () => {
   assert.deepEqual(clean.findings.map((f) => `${f.id} ${f.file}`), []);
 });
 
-test('a CVE in a build-time dependency is not a shipping vulnerability', async () => {
+test('a CVE in a build-time dependency is not a shipping vulnerability', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: INDIRECT, offline: true });
   const cve = result.findings.filter((f) => f.id === 'VG903');
   assert.equal(cve.length, 2, 'the same rule matches both declarations');
@@ -136,7 +136,7 @@ test('a CVE in a build-time dependency is not a shipping vulnerability', async (
   assert.match(build.detail, /devDependencies/);
 });
 
-test('a bound parameter is not an injection; a raw interpolation still is', async () => {
+test('a bound parameter is not an injection; a raw interpolation still is', { skip: NO_DOTENV }, async () => {
   const clean = await scan({ root: CLEAN, offline: true });
   assert.deepEqual(
     clean.findings.map((f) => `${f.id} ${f.file}:${f.line}`),
@@ -167,7 +167,7 @@ test('path classification reads directories, not filenames', () => {
   assert.equal(pathClass('migrations/001_init.sql'), 'production');
 });
 
-test('rules naming a platform the project does not use are not run', async () => {
+test('rules naming a platform the project does not use are not run', { skip: NO_DOTENV }, async () => {
   // The fixture has no Supabase or Firebase dependency. "Supabase Auth Missing
   // Middleware" was being reported against a real app with neither.
   const result = await scan({ root: INDIRECT, offline: true });
@@ -186,7 +186,7 @@ test('rules naming a platform the project does not use are not run', async () =>
   assert.equal(/Supabase rules/.test(cleanNote), false, 'not skipped where it applies');
 });
 
-test('scanning a repo by absolute path reports paths relative to that repo', () => {
+test('scanning a repo by absolute path reports paths relative to that repo', { skip: NO_DOTENV }, () => {
   // Found by scanning somebody else's repository rather than my own: `root` was
   // always the shell's cwd, so `cleartoship /path/to/their/repo` reported every
   // finding as `../../../private/tmp/.../app/page.tsx`. Accurate, unreadable,
@@ -206,7 +206,7 @@ test('scanning a repo by absolute path reports paths relative to that repo', () 
   );
 });
 
-test('a subdirectory argument still scans as part of the surrounding project', () => {
+test('a subdirectory argument still scans as part of the surrounding project', { skip: NO_DOTENV }, () => {
   // The other half of the same decision: `cleartoship app` must NOT re-root at
   // app/, because framework detection and .gitignore hang off the project's own
   // package.json one level up.
@@ -221,7 +221,7 @@ test('a subdirectory argument still scans as part of the surrounding project', (
   );
 });
 
-test('findings carry one OWASP taxonomy, plus an LLM category where it applies', async () => {
+test('findings carry one OWASP taxonomy, plus an LLM category where it applies', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: VULNERABLE, offline: true });
 
   // The vendored ruleset labels Injection as both A02:2025 and A03:2025, and
@@ -245,7 +245,7 @@ test('findings carry one OWASP taxonomy, plus an LLM category where it applies',
   assert.equal(hook.meta?.llm, undefined, 'a postinstall hook is supply chain, not excessive agency');
 });
 
-test('the scan stays inside the directory it was given', async () => {
+test('the scan stays inside the directory it was given', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: INDIRECT, offline: true });
 
   // `escape` points at the vulnerable fixture, which is full of findings.
@@ -264,7 +264,7 @@ test('the scan stays inside the directory it was given', async () => {
   assert.ok(result.escapingSymlinkCount >= 1, 'the report says how many were refused');
 });
 
-test('what git ignores is not part of the project', async () => {
+test('what git ignores is not part of the project', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: INDIRECT, offline: true });
   const files = result.findings.map((f) => f.file);
 
@@ -292,7 +292,7 @@ test('what git ignores is not part of the project', async () => {
   );
 });
 
-test('--no-gitignore scans them anyway', async () => {
+test('--no-gitignore scans them anyway', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: INDIRECT, offline: true, noGitignore: true });
   const vendored = result.findings.filter((f) => f.file?.startsWith('vendored/'));
   assert.ok(vendored.length > 0, 'the opt-out has to actually opt out');
@@ -356,7 +356,7 @@ test('a nested .gitignore overrides the one above it', () => {
   assert.equal(rules.ignores('/repo/config/a.json', false), false);
 });
 
-test('scan honours --ignore, --only and --min-severity equivalents', async () => {
+test('scan honours --ignore, --only and --min-severity equivalents', { skip: NO_DOTENV }, async () => {
   const all = await scan({ root: VULNERABLE, offline: true });
   const ignored = await scan({ root: VULNERABLE, offline: true, ignore: ['CTS030'] });
   assert.ok(all.findings.length > ignored.findings.length);
@@ -427,16 +427,16 @@ const runCli = (args) => {
   }
 };
 
-test('CLI exits 1 on the vulnerable fixture and 0 on the clean one', () => {
+test('CLI exits 1 on the vulnerable fixture and 0 on the clean one', { skip: NO_DOTENV }, () => {
   assert.equal(runCli(['-C', VULNERABLE, '--offline', '--no-banner']).code, 1);
   assert.equal(runCli(['-C', CLEAN, '--offline', '--no-banner']).code, 0);
 });
 
-test('CLI --fail-on=none never fails the build', () => {
+test('CLI --fail-on=none never fails the build', { skip: NO_DOTENV }, () => {
   assert.equal(runCli(['-C', VULNERABLE, '--offline', '--no-banner', '--fail-on', 'none']).code, 0);
 });
 
-test('CLI emits valid JSON, SARIF, a fix prompt and a badge', () => {
+test('CLI emits valid JSON, SARIF, a fix prompt and a badge', { skip: NO_DOTENV }, () => {
   const json = JSON.parse(runCli(['-C', VULNERABLE, '--offline', '--json']).stdout);
   assert.equal(json.tool, 'cleartoship');
   assert.equal(json.verdict, 'hold');
@@ -458,7 +458,7 @@ test('CLI emits valid JSON, SARIF, a fix prompt and a badge', () => {
   assert.match(badge, /img\.shields\.io.*10b981/);
 });
 
-test('hardcoded keys are not swallowed by placeholder heuristics', async () => {
+test('hardcoded keys are not swallowed by placeholder heuristics', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: VULNERABLE, offline: true });
   const lines = result.findings.filter((f) => f.id === 'CTS030' && f.file === '.env').map((f) => f.line);
   // service-role JWT, Stripe live key, OpenAI key — one finding each.
@@ -577,7 +577,7 @@ test('quoted or commented mentions of a risky flag are not findings', async () =
   assert.ok(!result.findings.some((f) => f.id === 'CTS045'));
 });
 
-test('registry rules resolve hallucinated and lookalike packages', { skip: !online && 'offline' }, async () => {
+test('registry rules resolve hallucinated and lookalike packages', { skip: NO_DOTENV || (!online && 'offline') }, async () => {
   const result = await scan({ root: VULNERABLE });
   const found = ids(result);
   assert.ok(found.has('CTS020'), 'non-existent packages must be reported');
@@ -593,7 +593,7 @@ test('registry rules resolve hallucinated and lookalike packages', { skip: !onli
   assert.ok(!hallucinated.includes('next') && !hallucinated.includes('react'));
 });
 
-test('--no-community leaves only ClearToShip rules', async () => {
+test('--no-community leaves only ClearToShip rules', { skip: NO_DOTENV }, async () => {
   const withCommunity = await scan({ root: VULNERABLE, offline: true });
   const withoutCommunity = await scan({ root: VULNERABLE, offline: true, noCommunity: true });
 
@@ -602,7 +602,7 @@ test('--no-community leaves only ClearToShip rules', async () => {
   assert.ok(withCommunity.findings.length > withoutCommunity.findings.length);
 });
 
-test('vendored rules add coverage without duplicating our own', async () => {
+test('vendored rules add coverage without duplicating our own', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: VULNERABLE, offline: true });
   const community = result.findings.filter((f) => f.id.startsWith('VG'));
   assert.ok(community.length > 0, 'the community ruleset should contribute findings');
@@ -625,7 +625,7 @@ test('vendored rules add coverage without duplicating our own', async () => {
   }
 });
 
-test('a NEXT_PUBLIC_ variable named for an AI provider is reported as that provider\'s key', async () => {
+test('a NEXT_PUBLIC_ variable named for an AI provider is reported as that provider\'s key', { skip: NO_DOTENV }, async () => {
   // Same finding, named for what it is: an OpenAI key in the bundle is a spendable
   // credential, not just "a secret". A variable with no provider in its name keeps
   // the generic wording, so the specific title is never guessed.
@@ -695,7 +695,7 @@ test('suppression directives work from the top of a comment block', () => {
   assert.equal(sup.suppressed(1, 'VG010'), false, 'code above the block is unaffected');
 });
 
-test('vendored gitleaks rules cover providers the built-in patterns do not', async () => {
+test('vendored gitleaks rules cover providers the built-in patterns do not', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: VULNERABLE, offline: true });
   const gl = result.findings.filter((f) => f.id.startsWith('GL-'));
   assert.ok(gl.length > 0, 'the gitleaks ruleset should contribute findings');
@@ -711,14 +711,14 @@ test('vendored gitleaks rules cover providers the built-in patterns do not', asy
   assert.ok(rules.has('GL-npm-access-token'), 'npm token should be detected');
 });
 
-test('noisy gitleaks rules are withheld', async () => {
+test('noisy gitleaks rules are withheld', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: VULNERABLE, offline: true });
   const ids = new Set(result.findings.map((f) => f.id));
   assert.ok(!ids.has('GL-generic-api-key'), "gitleaks' catch-all is too noisy to ship");
   assert.ok(!ids.has('GL-sourcegraph-access-token'), 'it matches any 40-char hex, i.e. every SHA');
 });
 
-test('a built-in pattern is not double-reported by a gitleaks rule', async () => {
+test('a built-in pattern is not double-reported by a gitleaks rule', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: VULNERABLE, offline: true });
   const byLocation = new Map();
   for (const f of result.findings.filter((f) => f.id === 'CTS030' || f.id.startsWith('GL-'))) {
@@ -738,7 +738,7 @@ test('entropy scoring separates real keys from filler', async () => {
   assert.equal(shannonEntropy(''), 0);
 });
 
-test('lockfile-free projects still resolve a version for OSV', async () => {
+test('lockfile-free projects still resolve a version for OSV', { skip: NO_DOTENV }, async () => {
   // The vulnerable fixture has no lockfile, so `next: "14.2.3"` must resolve
   // from the manifest range floor for the CVE check to run at all.
   const result = await scan({ root: VULNERABLE, offline: true });
@@ -748,7 +748,7 @@ test('lockfile-free projects still resolve a version for OSV', async () => {
   );
 });
 
-test('OSV reports real advisories for a known-vulnerable version', { skip: !online && 'offline' }, async () => {
+test('OSV reports real advisories for a known-vulnerable version', { skip: NO_DOTENV || (!online && 'offline') }, async () => {
   const result = await scan({ root: VULNERABLE });
   const cves = result.findings.filter((f) => f.id === 'CTS024');
   assert.ok(cves.length > 0, 'next@14.2.3 has published advisories');
@@ -799,7 +799,7 @@ test('yarn.lock is parsed without a backtracking-prone regex', async () => {
   assert.ok(Array.isArray(result.findings));
 });
 
-test('markdown report is well-formed for both verdicts', async () => {
+test('markdown report is well-formed for both verdicts', { skip: NO_DOTENV }, async () => {
   const { renderMarkdown } = await import('../dist/index.js');
 
   const vuln = renderMarkdown(await scan({ root: VULNERABLE, offline: true }));
@@ -917,13 +917,13 @@ test('CVEs distinguish shipping deps from dev/build deps', { skip: !online && 'o
   assert.match(check.note, /1 shipping/);
 });
 
-test('generated code (Prisma client, *.generated.*) is skipped', async () => {
+test('generated code (Prisma client, *.generated.*) is skipped', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: VULNERABLE, offline: true });
   const inGenerated = result.findings.filter((f) => (f.file || '').includes('generated/prisma'));
   assert.deepEqual(inGenerated, [], 'vendor/generated code must not produce findings');
 });
 
-test('A09/A10/A08 logic rules fire precisely and skip the safe cases', async () => {
+test('A09/A10/A08 logic rules fire precisely and skip the safe cases', { skip: NO_DOTENV }, async () => {
   const result = await scan({ root: VULNERABLE, offline: true });
   const ids = (id) => result.findings.filter((f) => f.id === id);
 
@@ -1136,7 +1136,7 @@ test('a package this repository defines itself is not a hallucinated dependency'
   assert.match(check.note ?? '', /defined by this repository itself/, 'and the report says so');
 });
 
-test('CTS032 asks the gitignore matcher, not a list of literal strings', async () => {
+test('CTS032 asks the gitignore matcher, not a list of literal strings', { skip: NO_DOTENV }, async () => {
   // `/.env` and `.env.local` both genuinely cover the file beside them. Both
   // were reported as uncovered — a high-severity finding on a correct repo.
   const covered = [
@@ -1253,7 +1253,7 @@ test('a real key containing filler digits is still reported', async () => {
   assert.equal(aws[0].line, 1, 'the high-entropy one, not the run of X');
 });
 
-test('--min-severity cannot hide a finding the gate would fail on', async () => {
+test('--min-severity cannot hide a finding the gate would fail on', { skip: NO_DOTENV }, async () => {
   // It is documented as a display control, but the exit code was computed from
   // the findings that survived it, so `--min-severity high --fail-on low` exited 0.
   const out = runCli([
@@ -1327,7 +1327,7 @@ test('a scan never runs code from a package it finds beside it', async () => {
   assert.ok(!/\bpro\b.*license/i.test(help), 'there is no `pro` command that reaches for a companion package');
 });
 
-test('the zero-dependency bundle behaves exactly like the package it stands in for', async () => {
+test('the zero-dependency bundle behaves exactly like the package it stands in for', { skip: NO_DOTENV }, async () => {
   // The standalone artifact exists so a registry outage cannot take the tool
   // offline. A fallback that behaves differently from the thing you tested is
   // not a fallback, so this asserts they agree finding-for-finding rather than
@@ -1375,7 +1375,7 @@ test('a client component that only mentions a server secret by name does not rea
   assert.deepEqual(flagged, ['app/bracket.tsx', 'app/property.tsx']);
 });
 
-test('a NEXT_PUBLIC_ key that its vendor documents as public is not a leaked secret', async () => {
+test('a NEXT_PUBLIC_ key that its vendor documents as public is not a leaked secret', { skip: NO_DOTENV }, async () => {
   // About half the NEXT_PUBLIC_ findings on 154 real repos were analytics and maps keys
   // that are designed to ship in the browser. A name that is not on that list is still
   // reported, so this cannot quietly become "ignore every NEXT_PUBLIC_ variable".

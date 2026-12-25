@@ -12,6 +12,7 @@ import { PATTERN_OVERRIDES, PATTERN_FIXES, anchoredToInput } from '../dist/scann
 import { GUARDVIBE_RULES } from '../dist/vendor/guardvibe/index.js';
 import { LineIndex } from '../dist/utils/line-index.js';
 import { lineAt } from '../dist/utils/files.js';
+import { NO_DOTENV } from './fixture-setup.js';
 
 /** A throwaway project from a { path: contents } map. */
 function project(files) {
@@ -44,7 +45,7 @@ test('S1/S5: a Markdown bullet and a shell continuation line are not comments', 
   assert.deepEqual(files, ['SETUP.md', 'deploy.sh']);
 });
 
-test('S1/S5: real comments in each language still read as comments', async () => {
+test('S1/S5: real comments in each language still read as comments', { skip: NO_DOTENV }, async () => {
   const root = project({
     'package.json': '{"name":"s"}',
     '.env': `# OPENAI_API_KEY=${OPENAI}\n`,
@@ -56,7 +57,7 @@ test('S1/S5: real comments in each language still read as comments', async () =>
   assert.deepEqual(byId(result, 'CTS030').map((f) => `${f.file}:${f.line}`), []);
 });
 
-test('S6: CTS031 and the other variable-level rules redact the value on their line', async () => {
+test('S6: CTS031 and the other variable-level rules redact the value on their line', { skip: NO_DOTENV }, async () => {
   const root = project({
     'package.json': '{"name":"s","dependencies":{"next":"15.0.0"}}',
     '.env.production': `NEXT_PUBLIC_OPENAI_API_KEY=${OPENAI}\n`,
@@ -109,7 +110,7 @@ test('LineIndex answers exactly what lineAt does', () => {
   assert.equal(index.lineText(5), 'd');
 });
 
-test('GI1: a .env inside an ignored directory is covered, even under --no-gitignore', async () => {
+test('GI1: a .env inside an ignored directory is covered, even under --no-gitignore', { skip: NO_DOTENV }, async () => {
   const root = project({
     'package.json': '{"name":"g"}',
     '.gitignore': 'config/secrets/\n',
