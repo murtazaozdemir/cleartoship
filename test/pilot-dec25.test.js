@@ -135,3 +135,18 @@ test('P10: a secrets pass that hit its match cap is not printed as a pass', asyn
   // A pass that finished keeps its tick.
   assert.match(line(await run({ 'src/a.ts': 'export const a = 1;\n' })), /✔ PASS/);
 });
+
+test('P6: no tracked symlink points at an absolute path', (t) => {
+  // Two fixture links were committed with this machine's absolute path as their
+  // target, so they dangled in every other clone. fixture-setup.js builds them.
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const git = (...args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+  const listed = git('ls-files', '-s');
+  if (listed.status !== 0) return t.skip('not a git checkout');
+  const absolute = listed.stdout
+    .split('\n')
+    .filter((l) => l.startsWith('120000 '))
+    .map((l) => ({ path: l.split('\t')[1], target: git('cat-file', '-p', l.split(' ')[1]).stdout }))
+    .filter((l) => l.target.startsWith('/'));
+  assert.deepEqual(absolute, []);
+});

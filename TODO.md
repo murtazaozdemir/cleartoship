@@ -2195,9 +2195,6 @@ is **deleted** when its fix and a test that fails without the fix are committed;
   "CLEAR TO SHIP — all checks passed", `0 files`, exit 0. An uppercase extension (`C.TS`) is
   dropped the same way. Naming such a file on the command line correctly gives exit 3; the walk
   is the hole. The README says a declined file is counted and named.
-- **P6 — fixture.** `test/fixtures/indirect-auth-app/escape` and `self` are tracked symlinks to
-  absolute paths on this Mac. `fixture-setup.js` rebuilds both on every run; they should not be
-  in git.
 
 ## Later — recorded, not being worked on
 
