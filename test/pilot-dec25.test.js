@@ -1,0 +1,59 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+
+import { scan } from '../dist/index.js';
+
+// Cases from the 2026-12-24 pilot: each was a project with a real problem that
+// was reported clear. Credential-shaped values are made at run time, never
+// written here: this repository is public.
+
+const rand = (n) => randomBytes(n).toString('base64url').replace(/[-_]/g, 'x').slice(0, n);
+
+function project(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'cts-pilot-'));
+  for (const [path, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), body);
+  }
+  return dir;
+}
+const run = (files, opts = {}) => scan({ root: project(files), offline: true, noCommunity: true, ...opts });
+const ids = (result, id) => result.findings.filter((f) => f.id === id);
+const client = (expr) => `'use client';\nexport default function A() {\n  return <p>{${expr}}</p>;\n}\n`;
+
+test('P4: a client component reading any secret-named env var is CTS033 critical', async () => {
+  for (const name of ['JWT_SECRET', 'OPENAI_API_KEY', 'DATABASE_PASSWORD']) {
+    for (const expr of [`process.env.${name}`, `process.env['${name}']`]) {
+      const r = await run({ 'app/a.tsx': client(expr) });
+      const hit = ids(r, 'CTS033');
+      assert.equal(hit.length, 1, `${expr}: ${JSON.stringify(r.findings.map((f) => f.id))}`);
+      assert.equal(hit[0].severity, 'critical');
+      assert.match(hit[0].detail, new RegExp(name));
+    }
+  }
+  // The three names the rule always knew still report.
+  assert.equal(ids(await run({ 'app/a.tsx': client('process.env.STRIPE_SECRET_KEY') }), 'CTS033').length, 1);
+});
+
+test('P4: look-alikes that are not a secret read stay out of CTS033', async () => {
+  // A harmless server variable is CTS040 (undefined at runtime), not a secret.
+  const host = await run({ 'app/a.tsx': client('process.env.ANALYTICS_HOST') });
+  assert.equal(ids(host, 'CTS033').length, 0);
+  assert.equal(ids(host, 'CTS040').length, 1);
+  // Public by design, and a NEXT_PUBLIC_ name (CTS031's business), are not CTS033.
+  const pub = await run({ 'app/a.tsx': client('process.env.SHOPIFY_API_KEY') });
+  assert.equal(ids(pub, 'CTS033').length, 0);
+  assert.equal(ids(pub, 'CTS040').length, 1, 'still undefined in the browser, so CTS040 says so');
+  assert.equal(ids(await run({ 'app/a.tsx': client('process.env.NEXT_PUBLIC_SITE_KEY') }), 'CTS033').length, 0);
+  // Named in a message or a comment, not read.
+  const text = await run({
+    'app/a.tsx': `'use client';\n// reads process.env.JWT_SECRET on the server\nexport const m = 'set process.env.JWT_SECRET first';\n`,
+  });
+  assert.equal(ids(text, 'CTS033').length, 0);
+  // The same read in a server file is ordinary code.
+  assert.equal(ids(await run({ 'app/a.tsx': 'export const s = process.env.JWT_SECRET;\n' }), 'CTS033').length, 0);
+});

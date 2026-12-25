@@ -14,6 +14,7 @@ import {
 } from '../vendor/gitleaks/rules.js';
 import { matcherFor } from './community.js';
 import { PLACEHOLDER_STRONG, pemBlockIsPlaceholder } from './secret-values.js';
+import { PUBLIC_BY_DESIGN, SECRETY_NAME, isServerSecretName } from './secret-names.js';
 import { isPlaceholderDbPassword } from './secret-placeholders.js';
 
 interface Pattern {
@@ -163,21 +164,6 @@ const HEX_DIGEST = /^[a-f0-9]{40}$|^[a-f0-9]{64}$/i;
  */
 const NON_PRODUCTION_PATH =
   /(^|\/)(tests?|__tests__|__mocks__|__fixtures__|fixtures?|spec|specs|examples?|docs?|demo|samples?|e2e|cypress|playwright|stories|testdata)(\/|$)|\.(test|spec|stories|fixture)\.[a-z]+$|_test\.go$|(^|\/)(test_[^/]*\.py|conftest\.py)$|(^|\/)(README|CHANGELOG|CONTRIBUTING)/i;
-
-/**
- * Env var names that are meant to be public even though they read like secrets.
- *
- * Each of the vendor names below is documented by that vendor as a client-side
- * identifier: PostHog's project API key (`phc_…`; the *personal* key is a different
- * name), Mapbox `pk.` tokens, a Google Maps browser key (restricted by referrer),
- * Mixpanel's project token, Algolia's search-only key, reCAPTCHA/Turnstile site keys,
- * Amplitude's API key, Logo.dev's publishable token. On a batch of 154 real repos
- * about half of the `NEXT_PUBLIC_` findings were these, reported as critical
- * secrets in the bundle.
- */
-const PUBLIC_BY_DESIGN =
-  /(ANON_KEY|PUBLISHABLE_KEY|PUBLIC_KEY|CLIENT_ID|MEASUREMENT_ID|PROJECT_ID|APP_ID|SENDER_ID|FIREBASE_API_KEY|MAPBOX_TOKEN|POSTHOG_KEY|SENTRY_DSN|SHOPIFY_API_KEY|POSTHOG_(PROJECT_)?(API_)?(KEY|TOKEN)|MAPBOX_(API_|ACCESS_|PUBLIC_)?TOKEN|GOOGLE_MAPS(_API)?_KEY|MAPS_API_KEY|MIXPANEL_TOKEN|AMPLITUDE_API_KEY|ALGOLIA_SEARCH(_API)?_KEY|SITE_?KEY|LOGO_?DEV_TOKEN)$/;
-const SECRETY_NAME = /(SECRET|SERVICE_ROLE|PRIVATE|PASSWORD|PASSWD|_TOKEN|API_KEY|ACCESS_KEY|CREDENTIAL)/;
 
 /**
  * A `NEXT_PUBLIC_` credential whose name names an LLM or vector-store provider
@@ -620,7 +606,7 @@ export const secretsScanner: Scanner = {
         while ((g = anyEnv.exec(source)) !== null) {
           const varName = g[1]!;
           if (varName === 'NODE_ENV' || varName === 'VERCEL_ENV' || varName === 'NODE_OPTIONS') continue;
-          if (SECRETY_NAME.test(varName)) continue; // covered at critical by CTS033
+          if (isServerSecretName(varName)) continue; // reported at critical by CTS033, by the same test
           if (reported.has(varName)) continue;
           const line = lines.lineAt(g.index);
           // Marked reported only once it is: a commented-out mention first in
@@ -693,9 +679,20 @@ export const secretsScanner: Scanner = {
         // a server-only secret". A name inside a string is still a read when it is the
         // key of a bracket access: process.env['STRIPE_SECRET_KEY'].
         const spans = lexSpans(source, commentStyleFor(languagesFor(file)));
-        const namePattern = /SUPABASE_SERVICE_ROLE_KEY|SERVICE_ROLE_KEY|STRIPE_SECRET_KEY/g;
+        // The three names count wherever they are referenced. Any other name counts
+        // when it is read from the environment and says it is a secret: CTS040 below
+        // leaves every such name to this rule, and for a long time this rule knew
+        // only the three, so `process.env.JWT_SECRET` in a client component was
+        // reported by neither.
+        const namePattern =
+          /(?:process|import\.meta)\.env(?:\.|\[\s*['"`])([A-Z][A-Z0-9_]{2,})|SUPABASE_SERVICE_ROLE_KEY|SERVICE_ROLE_KEY|STRIPE_SECRET_KEY/g;
         let hit: RegExpExecArray | null = null;
         for (let m: RegExpExecArray | null; (m = namePattern.exec(source)) !== null; ) {
+          if (m[1] !== undefined && !isServerSecretName(m[1])) {
+            // Step back to the start of the name: one of the three may sit inside it.
+            namePattern.lastIndex = m.index + m[0].length - m[1].length;
+            continue;
+          }
           if (isInside(spans, m.index, 'comment')) continue;
           if (
             isInside(spans, m.index, 'string') &&
@@ -714,7 +711,7 @@ export const secretsScanner: Scanner = {
               severity: 'critical',
               title: 'Client component references a server-only secret',
               detail:
-                `${relPath} carries the \`'use client'\` directive and reads \`${hit[0]}\`. Even if the ` +
+                `${relPath} carries the \`'use client'\` directive and reads \`${hit[1] ?? hit[0]}\`. Even if the ` +
                 'variable is undefined in the browser today, the reference means the code path was designed ' +
                 'to run privileged work in an untrusted context.',
               fix:

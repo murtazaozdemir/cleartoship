@@ -2168,6 +2168,49 @@ Locally the same 9 sandbox-only `.env` failures throughout.
       not a repo and `saas/.env.local` is correctly ignored — which is exactly
       why it is worth fixing before either folder becomes one.
 
+## 100x pilot findings (2026-12-24)
+
+Reported through `bugdetector` from a judge pass on a scratch clone at `69eb30b`. Every line
+below was reproduced here on 2026-12-25 with the built CLI and keys generated at run time. A line
+is **deleted** when its fix and a test that fails without the fix are committed; an empty section
+(heading gone) means all of it is done. What shipped is recorded under "Where this stands".
+
+- **P1 — FN, needs a decision.** A path segment named `docs`, `demo`, `examples`, `spec(s)`,
+  `samples`, `stories`, `e2e` … *at any depth* marks the file as a fixture, and a fixture's
+  credential is `low`. `app/docs/page.tsx` and `app/examples/route.ts` are shipping Next.js
+  routes, not documentation. Reproduced: an AWS key in `src/api/v1/specs/handler.ts`, a Postgres
+  URL with a password in `app/examples/route.ts`, a Slack token in `app/docs/page.tsx` and an
+  `sb_secret_` key in `app/demo/page.tsx` each give LOW, CLEAR TO SHIP, exit 0; the same line one
+  folder up gives CRITICAL, exit 1. A Stripe live key in `app/docs/` holds at CRITICAL only
+  through the community rule VG003 — with `--no-community` it is LOW and exit 0 too. Whether a
+  docs-like folder should downgrade at all, or only at the project's top level, or never under a
+  router directory, changes documented behaviour: Murtaza decides before this is touched.
+- **P2 — FN.** The fixture judgement is made on the path relative to the current folder, not to
+  the project. `examples/shop/src/pay.ts` with a live Stripe key: scanned as `examples/shop` from
+  its parent, or by absolute path from `/`, it is LOW, CLEAR TO SHIP, exit 0; with `-C
+  examples/shop`, or from inside it, CRITICAL, exit 1. Same project, same file.
+- **P3 — FN.** The directory walk passes over a file type it does not read without counting or
+  naming it. A project holding only `src/Pay.java` with a live key, one holding an extensionless
+  `scripts/deploy` plus `.properties` and `.ini` files with keys, and an empty directory all give
+  "CLEAR TO SHIP — all checks passed", `0 files`, exit 0. An uppercase extension (`C.TS`) is
+  dropped the same way. Naming such a file on the command line correctly gives exit 3; the walk
+  is the hole. The README says a declined file is counted and named.
+- **P5 — untested rule.** No test names `sb_secret_`, so the Supabase secret-key pattern can be
+  set to `info` and nothing fails.
+- **P6 — fixture.** `test/fixtures/indirect-auth-app/escape` and `self` are tracked symlinks to
+  absolute paths on this Mac. `fixture-setup.js` rebuilds both on every run; they should not be
+  in git.
+- **P7 — FN.** CTS045 looks only at the first `dangerouslyAllowBrowser: true` in a file. A comment
+  that mentions the flag above the real one hides it: CLEAR TO SHIP, exit 0.
+- **P8 — FN.** The `'use client'` test reads the first 400 characters. A licence header longer
+  than that (774 bytes tried) hides the directive, and CTS033 on `STRIPE_SECRET_KEY` goes
+  silent. The same slice is in `agent-logic.ts` and twice in `community-guards.ts`.
+- **P9 — exit code.** `--fail-on bogus` exits 1, the code for "findings". The README says bad
+  arguments are 2.
+- **P10 — report.** A secrets pass that hit the per-file match cap prints `✔ PASS` on its own
+  line while its WARN says a real key may be unreported. The exit code (3) is right; the tick is
+  not.
+
 ## Later — recorded, not being worked on
 
 - **Trademark "ClearToShip".** The code is MIT and the package is public, so the
