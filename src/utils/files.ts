@@ -8,6 +8,7 @@ import {
 } from './gitignore.js';
 import type { IndexLookup, TrackedPaths } from './gitignore.js';
 import { isRouteSegment } from './paths.js';
+import { AGENT_FILES, extOf, isScannable } from './scannable.js';
 
 /**
  * Directories that hold no first-party source: dependency trees, build output,
@@ -49,42 +50,6 @@ function isVirtualenv(dir: string): boolean {
     return false;
   }
 }
-
-const SCAN_EXTS = new Set([
-  '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.sql',
-  '.json', '.txt', '.toml', '.env', '.yaml', '.yml',
-  // A static page is shipped source like any other: a `public/index.html` with
-  // a Supabase service-role key in an inline `<script>` was read by nothing and
-  // counted nowhere, and this project's own landing pages were in the
-  // self-scan's argument list while no HTML file was ever opened.
-  '.html', '.htm',
-  // Single-file components are where a Svelte, Vue or Astro app keeps most of
-  // its code — and none of them was read at all: a `sk_live_` key that was a
-  // critical in the `.ts` file beside them produced nothing in any of the
-  // three. SKIP_DIRS already names `.svelte-kit` and `.nuxt`, so these users
-  // were always expected; their source files were not.
-  '.svelte', '.vue', '.astro',
-  // Prose files matter: AI agents copy `npm install <hallucination>` out of
-  // READMEs and agent instruction files long before it reaches a manifest.
-  '.md', '.mdc', '.mdx',
-  // Reachable by the vendored community ruleset, which covers more ecosystems
-  // than the AST scanners do.
-  '.py', '.go', '.sh', '.bash', '.tf', '.tfvars', '.rb', '.php', '.pem', '.p8', // not .key: Keynote's zip
-]);
-
-/** Extensionless files worth reading. */
-const NAMED_FILES = new Set([
-  'Dockerfile', 'Makefile', 'Procfile', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519',
-  // Firebase security rules: the two vendored rules that read them (VG750,
-  // VG753 — `allow read, write: if true`) could never match, because nothing
-  // read a `.rules` file and `languagesFor` never answered `firestore`.
-  'firestore.rules', 'storage.rules', 'database.rules.json',
-]);
-
-/** Instruction files read by coding agents. No extension, but high signal. */
-const AGENT_FILES = new Set([
-  '.cursorrules', '.windsurfrules', '.clinerules', '.aiderrules', '.goosehints',
-]);
 
 /** Files bigger than this are almost certainly bundles or fixtures, not source. */
 export const MAX_FILE_BYTES = 2_000_000;
@@ -148,6 +113,8 @@ export interface WalkResult {
   generated: number;
   /** The files counted in `generated`, absolute paths. */
   generatedFiles: string[];
+  /** Files passed over because their type is not one the scan reads: extension → count. */
+  unsupported: Record<string, number>;
   /** Names of the build/dependency directories skipped whole, deduplicated. */
   skippedDirs: string[];
   /**
@@ -265,6 +232,7 @@ export function walk(
   const oversizeFiles: string[] = [];
   let generated = 0;
   const generatedFiles: string[] = [];
+  const unsupported: Record<string, number> = {};
   const skippedDirs = new Set<string>();
 
   visited.add(rootReal);
@@ -294,17 +262,12 @@ export function walk(
       gitIgnored++;
       return;
     }
-    const dot = entry.lastIndexOf('.');
-    const ext = dot === -1 ? '' : entry.slice(dot);
-    // .env, .env.local, requirements.txt and friends have no useful extension.
-    const scannable =
-      SCAN_EXTS.has(ext) ||
-      AGENT_FILES.has(entry) ||
-      NAMED_FILES.has(entry) ||
-      entry.startsWith('Dockerfile') ||
-      entry.startsWith('.env') ||
-      entry === 'requirements.txt';
-    if (!scannable) return;
+    if (!isScannable(entry)) {
+      // Not read, so said: a project of nothing but `.java` files was "clear".
+      const kind = extOf(entry) || '(no extension)';
+      unsupported[kind] = (unsupported[kind] ?? 0) + 1;
+      return;
+    }
     // Counted only for files we would otherwise have read: a 5 MB image is not
     // a source file this skipped, and reporting it as one is noise.
     if (size > MAX_FILE_BYTES) {
@@ -344,6 +307,7 @@ export function walk(
       oversizeFiles,
       generated,
       generatedFiles,
+      unsupported,
       skippedDirs: [],
       unreadable,
       warnings,
@@ -456,6 +420,7 @@ export function walk(
     oversizeFiles: oversizeFiles.sort(),
     generated,
     generatedFiles: generatedFiles.sort(),
+    unsupported,
     skippedDirs: [...skippedDirs].sort(),
     unreadable: unreadable.sort(),
     warnings,
@@ -530,8 +495,7 @@ export function snippetAt(source: string, line: number): string {
 const SCRIPT_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts']);
 
 export function isScript(file: string): boolean {
-  const dot = file.lastIndexOf('.');
-  return dot !== -1 && SCRIPT_EXTS.has(file.slice(dot));
+  return SCRIPT_EXTS.has(extOf(file));
 }
 
 export function isSql(file: string): boolean {
@@ -547,7 +511,7 @@ export function isProse(file: string): boolean {
 /** Language tokens the vendored community rules match on. */
 export function languagesFor(file: string): string[] {
   const base = file.slice(file.lastIndexOf('/') + 1);
-  const ext = base.includes('.') ? base.slice(base.lastIndexOf('.')) : '';
+  const ext = extOf(base);
   if (base.startsWith('Dockerfile')) return ['dockerfile'];
   if (base === 'render.yaml' || base === 'render.yml') return ['yaml', 'render-config'];
   if (/^docker-compose(\.[\w-]+)?\.ya?ml$/.test(base)) return ['yaml', 'docker-compose'];

@@ -628,7 +628,9 @@ only when it applies to the project (a repo with no Next.js or SQL skips those).
   of a 🟢 report that named neither — byte-identical to a file reported critical
   beside them. The report now has a `Generated files skipped (n)` line that
   names them, because "no findings" must never be indistinguishable from
-  "nothing was read".
+  "nothing was read". File types the scan does not read (`.java`, images, an
+  extensionless script) are counted by type on a `Files of types not read (n)`
+  line, and a run that opened no file at all is incomplete (exit 3), not clear.
 - **Auth is followed into the helper it lives in.** Almost no real app repeats the
   session check inside every action — it resolves in `lib/auth.ts`, or in a
   framework helper such as Shopify's `handleSessionToken`, and each action calls

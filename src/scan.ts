@@ -109,6 +109,8 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
     .map((p) => rel(root, p))
     .sort();
   const skippedDirs = [...new Set(walked.flatMap((w) => w.skippedDirs))].sort();
+  const unsupported = new Map<string, number>();
+  for (const w of walked) for (const [kind, n] of Object.entries(w.unsupported)) unsupported.set(kind, (unsupported.get(kind) ?? 0) + n);
   const unreadable = [...new Set(walked.flatMap((w) => w.unreadable))].map((p) => rel(root, p)).sort();
   const walkWarnings = [...new Set(walked.flatMap((w) => w.warnings))];
   const framework = detectFramework(root, files);
@@ -152,7 +154,13 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
             (unreadable.length > 5 ? `, and ${unreadable.length - 5} more` : ''),
         ]
       : [];
-  const warnings: string[] = [...missingRootNotes, ...walkWarnings, ...unreadableNotes];
+  // A run that opened no file at all checked nothing: an empty directory, or a
+  // project made only of file types the scan does not read, was "all checks passed".
+  const nothingReadNotes =
+    files.length === 0 && missingRootNotes.length === 0 && unreadableNotes.length === 0
+      ? ['No file was read: there is nothing here of a type ClearToShip reads, so nothing was checked.']
+      : [];
+  const warnings: string[] = [...missingRootNotes, ...walkWarnings, ...unreadableNotes, ...nothingReadNotes];
   // A source file over the size cap was opened by nothing either. It used to
   // get only a passing "too large to read" line, and the run came out clear:
   // pad a file past 2 MB and whatever is in it is never looked at.
@@ -169,7 +177,7 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
         ]
       : [];
   warnings.push(...oversizeNotes);
-  const incomplete: string[] = [...missingRootNotes, ...unreadableNotes, ...oversizeNotes];
+  const incomplete: string[] = [...missingRootNotes, ...unreadableNotes, ...nothingReadNotes, ...oversizeNotes];
 
   takeParseFailures(files); // start from a clean slate for these files
   for (let i = 0; i < activeAll.length; i++) {
@@ -304,6 +312,19 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
       note:
         'dependency trees and build output, regenerated from source rather than written ' +
         'by hand. Nothing in them was read, so nothing in them was checked.',
+    });
+  }
+
+  if (unsupported.size > 0) {
+    const kinds = [...unsupported].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
+    const total = kinds.reduce((n, [, c]) => n + c, 0);
+    checks.push({
+      label: `Files of types not read (${total})`,
+      passed: true,
+      note:
+        kinds.slice(0, 8).map(([kind, c]) => `${kind} ×${c}`).join(', ') +
+        (kinds.length > 8 ? `, and ${kinds.length - 8} more types` : '') +
+        '. ClearToShip does not read these file types, so nothing in them was checked.',
     });
   }
 

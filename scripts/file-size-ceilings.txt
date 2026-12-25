@@ -66,7 +66,7 @@
 890 src/scanners/agent-logic.ts
 803 src/scanners/secrets.ts
 757 src/utils/gitignore.ts
-615 src/utils/files.ts
+579 src/utils/files.ts
 568 src/report.ts
 520 site/public/index.html
 509 test/audit-core.test.js

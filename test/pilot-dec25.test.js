@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scan } from '../dist/index.js';
-import { renderTerminal } from '../dist/report.js';
+import { renderTerminal, verdictOf } from '../dist/report.js';
 
 // Cases from the 2026-12-24 pilot: each was a project with a real problem that
 // was reported clear. Credential-shaped values are made at run time, never
@@ -178,4 +178,49 @@ test('P2: a project named by path is judged the same from any folder', () => {
   // Two paths are never a root.
   const two = json(shelf, 'examples/shop', 'examples');
   assert.equal(two.findings[0].file, 'examples/shop/src/pay.ts');
+});
+
+test('P3: a project the scan read nothing of is incomplete, and unread file types are counted', async () => {
+  const key = `sk_live_${rand(28)}`;
+  const note = (r) => r.checks.find((c) => c.label.startsWith('Files of types not read'));
+
+  // Only file types the scan does not read: this was "CLEAR TO SHIP — all checks passed".
+  const java = await run({
+    'src/Pay.java': `class Pay { String k = "${key}"; }\n`,
+    'src/Cart.java': 'class Cart {}\n',
+    'conf/app.properties': `stripe.key=${key}\n`,
+    'scripts/deploy': `#!/bin/sh\nexport STRIPE_SECRET_KEY=${key}\n`,
+  });
+  assert.equal(java.fileCount, 0);
+  assert.equal(verdictOf(java), 'conditional');
+  assert.ok(java.incomplete.some((m) => /No file was read/.test(m)), JSON.stringify(java.incomplete));
+  assert.equal(note(java).label, 'Files of types not read (4)');
+  assert.match(note(java).note, /\.java ×2/);
+  assert.match(note(java).note, /\.properties ×1/);
+  assert.match(note(java).note, /\(no extension\) ×1/);
+
+  // An empty directory was clear too.
+  const empty = await run({});
+  assert.ok(empty.incomplete.some((m) => /No file was read/.test(m)));
+  assert.equal(note(empty), undefined);
+
+  // An uppercase extension is the same language: read, and the key found.
+  const upper = await run({ 'src/C.TS': `export const k = '${key}';\n` });
+  assert.equal(upper.fileCount, 1);
+  assert.equal(ids(upper, 'CTS030')[0]?.severity, 'critical');
+
+  // A normal project with an image beside its source is complete, and says what it skipped.
+  const mixed = await run({ 'src/a.ts': 'export const a = 1;\n', 'public/logo.png': 'not really a png', 'src/Pay.java': 'class Pay {}\n' });
+  assert.deepEqual(mixed.incomplete, []);
+  assert.equal(verdictOf(mixed), 'clear');
+  assert.equal(note(mixed).label, 'Files of types not read (2)');
+});
+
+test('P3: from the command line, a project with nothing readable exits 3, not 0', () => {
+  const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+  const dir = project({ 'src/Pay.java': `class Pay { String k = "sk_live_${rand(28)}"; }\n` });
+  const r = spawnSync(process.execPath, [cli, '-C', dir, '--offline'], { encoding: 'utf8' });
+  assert.equal(r.status, 3, r.stdout);
+  assert.doesNotMatch(r.stdout, /CLEAR TO SHIP/);
+  assert.equal(spawnSync(process.execPath, [cli, '-C', dir, '--offline', '--allow-incomplete']).status, 0);
 });
