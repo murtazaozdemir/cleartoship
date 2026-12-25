@@ -129,7 +129,7 @@ export function renderTerminal(scan: FullScan, opts: { showPassed: boolean } = {
     const passed = scan.checks.filter((c) => c.passed);
     if (passed.length) {
       for (const c of passed) {
-        out.push(`  ${pc.green('✔ PASS')}      ${termSafe(c.label)}${c.note ? pc.dim(` — ${termSafe(c.note)}`) : ''}`);
+        out.push(`  ${c.incomplete ? pc.yellow('! PARTIAL') : `${pc.green('✔ PASS')}   `}   ${termSafe(c.label)}${c.note ? pc.dim(` — ${termSafe(c.note)}`) : ''}`);
       }
       out.push('');
     }

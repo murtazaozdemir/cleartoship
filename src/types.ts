@@ -38,6 +38,8 @@ export interface CheckSummary {
   note?: string;
   /** Directories (relative to the root) whose manifests this check covered. */
   covers?: string[];
+  /** Set when the scanner behind this line could not finish; it is then not shown as a pass. */
+  incomplete?: boolean;
 }
 
 export interface ScanResult {

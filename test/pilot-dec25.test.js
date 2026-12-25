@@ -5,7 +5,10 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { scan } from '../dist/index.js';
+import { renderTerminal } from '../dist/report.js';
 
 // Cases from the 2026-12-24 pilot: each was a project with a real problem that
 // was reported clear. Credential-shaped values are made at run time, never
@@ -104,4 +107,31 @@ test('P8: a long licence header does not hide the use client directive', async (
     'app/a.tsx': `${header}import x from 'x';\nexport const mode = x ? 'a' : 'b';\n'use client';\nexport const s = process.env.STRIPE_SECRET_KEY;\n`,
   });
   assert.equal(ids(late, 'CTS033').length, 0);
+});
+
+test('P9: a bad argument exits 2, not the code that means findings', () => {
+  const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+  const at = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+  const bad = at('--fail-on', 'bogus', project({}));
+  assert.equal(bad.status, 2, bad.stderr);
+  assert.match(bad.stderr, /bogus/);
+  assert.equal(at('--no-such-flag').status, 2);
+  // Asking for help or the version is not an error.
+  assert.equal(at('--help').status, 0);
+  assert.equal(at('--version').status, 0);
+  // A real finding is still 1.
+  const dir = project({ 'src/db.ts': `export const k = 'sb_secret_${rand(32)}';\n` });
+  assert.equal(at('-C', dir, '--offline', '--no-community').status, 1);
+});
+
+test('P10: a secrets pass that hit its match cap is not printed as a pass', async () => {
+  const filler = Array.from({ length: 250 }, (_, i) => `const k${i} = 'sk_live_${'X'.repeat(24)}';`).join('\n');
+  const capped = await run({ 'src/keys.ts': `${filler}\nexport const real = 'sk_live_${rand(28)}';\n` });
+  assert.ok(capped.incomplete.length > 0, 'the cap makes the run incomplete');
+  const line = (r) =>
+    renderTerminal(r, { showPassed: true }).replace(/\x1b\[[0-9;]*m/g, '').split('\n').find((l) => l.includes('Secret & client-bundle boundary'));
+  assert.match(line(capped), /! PARTIAL/);
+  assert.doesNotMatch(line(capped), /PASS/);
+  // A pass that finished keeps its tick.
+  assert.match(line(await run({ 'src/a.ts': 'export const a = 1;\n' })), /✔ PASS/);
 });

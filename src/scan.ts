@@ -178,10 +178,11 @@ export async function scan(options: ScanOptions): Promise<FullScan> {
     try {
       const result = await scanner.run(ctx);
       findings.push(...result.findings);
-      checks.push(...result.checks);
       warnings.push(...result.warnings);
       // Reported once as a warning and once as a reason the verdict is not clear.
       const notVerified = result.incomplete ?? [];
+      // A scanner that could not finish does not get a green tick on its own line.
+      checks.push(...(notVerified.length > 0 ? result.checks.map((c) => ({ ...c, incomplete: true })) : result.checks));
       warnings.push(...notVerified);
       incomplete.push(...notVerified);
     } catch (err) {

@@ -2198,11 +2198,6 @@ is **deleted** when its fix and a test that fails without the fix are committed;
 - **P6 — fixture.** `test/fixtures/indirect-auth-app/escape` and `self` are tracked symlinks to
   absolute paths on this Mac. `fixture-setup.js` rebuilds both on every run; they should not be
   in git.
-- **P9 — exit code.** `--fail-on bogus` exits 1, the code for "findings". The README says bad
-  arguments are 2.
-- **P10 — report.** A secrets pass that hit the per-file match cap prints `✔ PASS` on its own
-  line while its WARN says a real key may be unreported. The exit code (3) is right; the tick is
-  not.
 
 ## Later — recorded, not being worked on
 

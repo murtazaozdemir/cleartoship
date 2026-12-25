@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Command, Option } from 'commander';
+import { Command, Option, CommanderError } from 'commander';
 import { writeFileSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
@@ -227,7 +227,16 @@ export function exitCodeFor(
   return 0;
 }
 
+// Commander exits 1 on a bad argument, which is this tool's code for "findings":
+// a typo in `--fail-on` read to CI as a report to show. Usage errors are 2.
+program.exitOverride();
+
 program.parseAsync(process.argv).catch((err) => {
+  if (err instanceof CommanderError) {
+    // Commander has already printed its message (or the help or version asked for).
+    process.exitCode = err.exitCode === 0 ? 0 : 2;
+    return;
+  }
   process.stderr.write(pc.red(`cleartoship: ${err instanceof Error ? err.message : String(err)}\n`));
   process.exitCode = 2;
 });
