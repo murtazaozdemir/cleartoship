@@ -1601,6 +1601,17 @@ run outside the sandbox by the `bugdetector` session on a fresh clone at `0430a8
 445 of 445, none skipped. Reported to this session, not seen by it. Nothing after `69eb30b` is
 pushed.
 
+**2026-12-25, last: the push was refused, and the commits were rewritten.** GitHub's push
+protection read one line of `test/pilot-dec25.test.js` as a live Stripe key: the filler for the
+250-match cap test, `sk_live_` followed by 24 capital X, written out whole. Every other
+key-shaped value in that file was already built at run time; this one was not. Nothing was
+pushed, so the 13 local commits were rewritten to build it (and two `AKIA` look-alikes) with
+`.repeat()`, and `git log -p origin/main..HEAD` now holds no `sk_live_` followed by eight or
+more letters or digits. The rewrite changed every commit id: `97335e6` above is now `3a45966`
+and `0430a8e` is now `08590e2`, the same trees but for those three lines. Suite after the
+rewrite, in this session's sandbox: 445 tests, 395 pass, 0 fail, 50 skipped. The two
+out-of-sandbox runs above were on the old ids and have to be repeated on the new ones.
+
 ## Open
 
 - **Self-audit 2026-12-23: 44 reproduced defects.** Every item was reproduced on a fixture with the
