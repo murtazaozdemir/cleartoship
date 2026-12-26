@@ -218,7 +218,7 @@ runtimes, React Native, Go and shell.
 30 upstream rules are **superseded** where another check is more
 precise — permanently, since the superseded version was the noisier of the two —
 8 are **withheld** as unusable as written, 10 React Native rules are
-**skipped as inapplicable** on a project that is not React Native, 29 carry a
+**skipped as inapplicable** on a project that is not React Native, 30 carry a
 **match guard** for a
 shape their regex cannot exclude (a `"link": true` lockfile entry has no
 integrity hash by design; `querySelectorAll` is not a SQL call; `eval()` inside

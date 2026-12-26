@@ -56,13 +56,16 @@
 # none is a Rule 26 step 1 violation; see TODO.md for why they are not being
 # split, and for the planned exception (the regex engine inside community.ts,
 # which is a genuine second section and is tracked as a step 7 refactor).
+#   community-guards.ts 986 -> 990 (2026-12-26) — a VG405 guard. It is a second opinion on a
+#   vendored match, which is this file's one job; a new file for one 4-line entry in the table
+#   would split the table.
 2237 src/scanners/server-actions.ts
 1424 test/scan.test.js
 1381 src/scanners/linear-regex.ts
 1122 src/scanners/rls.ts
 1048 src/scanners/auth-helpers.ts
 1022 src/scanners/dependencies.ts
-986 src/scanners/community-guards.ts
+990 src/scanners/community-guards.ts
 890 src/scanners/agent-logic.ts
 785 src/scanners/secrets.ts
 757 src/utils/gitignore.ts

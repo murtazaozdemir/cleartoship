@@ -572,6 +572,10 @@ export const MATCH_GUARDS: Record<
   // disk rather than a tarball, so it has no integrity hash by design. Thirty of
   // them in one pnpm-managed lockfile, every one reported as a false critical.
   VG870: (match) => !/"link"\s*:\s*true/.test(match),
+  // The vendored pattern looks for a header name only AFTER `return [`, so headers hoisted into a
+  // const above `headers()` (the usual way to share them) were reported as missing. Any of the three
+  // anywhere in the file is what the rule's own lookahead accepts after the return.
+  VG405: (_match, source) => !/X-Frame-Options|Strict-Transport-Security|Content-Security-Policy/i.test(source),
 
   // Two bugs stacked on one real app. First: the bare-identifier alternative
   // `verifyToken` matches the literal text "verifyToken(" wherever it appears —
