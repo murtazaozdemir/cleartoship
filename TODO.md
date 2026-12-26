@@ -1688,6 +1688,8 @@ the suite outside the sandbox. None of the three commits touches `site/`, so the
 did not run; its first run, and the first live test of the `wrangler` JSON shape, is the next
 push that does or a manual run. The kits section that tracked these is gone, every line done.
 
+**2026-12-25, a skill for using the scanner from other apps.** The CLI (`bin`), the MCP server (`--mcp`, tools `scan` and `triage_guide`) and the GitHub Action already existed; what was missing was a skill telling another app's session when to scan and how to read the result. `skills/cleartoship/SKILL.md` is that: run the `scan` tool or the CLI, read the verdict and exit codes (an incomplete run is never clear, `3` is not a pass), triage before fixing, never hide a finding to pass, and report a false positive with an anonymised reproduction. It lives in `skills/`, not `.claude/skills/`, because the sandbox does not allow writes there; nothing is installed under `~/.claude/skills` and no settings were changed. The new file scans clear (1 file, offline). The CLI-on-PATH line assumes an install the README describes; whether the package is on npm was not checked. Local commit, not pushed.
+
 ## Open
 
 - **Self-audit 2026-12-23: 44 reproduced defects.** Every item was reproduced on a fixture with the
