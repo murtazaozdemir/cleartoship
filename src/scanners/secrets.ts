@@ -8,7 +8,7 @@ import { promote } from '../utils/paths.js';
 import { emptyResult } from '../types.js';
 import type { ScanResult, Scanner, Severity } from '../types.js';
 import { join } from 'node:path';
-import { shannonEntropy, redactCredential } from '../utils/entropy.js';
+import { shannonEntropy, redactCredential, SK_SLUG } from '../utils/entropy.js';
 import {
   GITLEAKS_RULES, GITLEAKS_STOPWORDS, GITLEAKS_ATTRIBUTION,
 } from '../vendor/gitleaks/rules.js';
@@ -132,7 +132,7 @@ const FILLER_ENTROPY = 3.5;
 const REPEATED_RUN = /(.)\1{4,}/;
 
 function isPlaceholder(value: string): boolean {
-  if (REPEATED_RUN.test(value)) return true;
+  if (REPEATED_RUN.test(value) || SK_SLUG.test(value)) return true; // SK_SLUG: a tutorial name, not a key
   if (PLACEHOLDER_STRONG.test(value)) return true;
   return PLACEHOLDER_WEAK.test(value) && shannonEntropy(value) < FILLER_ENTROPY;
 }

@@ -50,3 +50,6 @@ export function maskSecret(value: string): string {
   }
   return `${chars.slice(0, Math.floor(n / 8)).join('')}\u2026`;
 }
+
+/** A lower-case hyphenated phrase after `sk-` is a package or tutorial name, not a key. The real prefixes (`sk-ant-`, `sk-proj-`, `sk-svcacct-`) are never taken for one, even in lower case. */
+export const SK_SLUG = /^sk-(?!ant-|proj-|svcacct-)(?:[a-z0-9]+-){2,}[a-z0-9]+$/;

@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { GITLEAKS_RULES } from '../vendor/gitleaks/rules.js';
-import { shannonEntropy, maskSecret } from './entropy.js';
+import { shannonEntropy, maskSecret, SK_SLUG } from './entropy.js';
 
 export { maskSecret };
 import type { Finding } from '../types.js';
@@ -41,9 +41,6 @@ const BUILTIN: RegExp[] = [
  * before the path, so a password that holds an `@` is taken whole.
  */
 const URL_PASSWORD = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/'"`]{1,200}:([^\s/'"`]{1,200})@/gi;
-
-/** A lower-case hyphenated phrase after `sk-` is a package or tutorial name, not a key. */
-const SK_SLUG = /^sk-(?:[a-z0-9]+-){2,}[a-z0-9]+$/;
 
 /** A name that says its value is a credential. */
 const SECRET_NAME =
