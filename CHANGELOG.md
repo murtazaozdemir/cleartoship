@@ -15,6 +15,11 @@
 - CTS087: a workflow job with no `timeout-minutes`.
 - CTS088: a file that starts an MCP server on stdio and also writes to stdout.
 
+**Fixed false positives**
+
+- CTS030 no longer reports a lower-case hyphenated phrase starting `sk-` (a course or package name in prose) as an OpenAI key. Keys under `sk-ant-`, `sk-proj-` and `sk-svcacct-` are never exempt.
+- VG405 no longer reports missing security headers when they are built in a const above `headers()`.
+
 **MCP server**
 
 - stdout carries the protocol only; stray `console.log` and `process.stdout.write` go to stderr.

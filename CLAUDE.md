@@ -59,3 +59,12 @@ was named explicitly and confidently. GitHub's own Security Log
 (`github.com/settings/security-log`) is the durable, independent record of
 what actually got signed or logged in on this account, whatever this repo's
 own docs say happened — check it if there's ever doubt after the fact.
+
+## The CI self-scan reads this repo's own prose
+
+`ci.yml` scans `TODO.md`, `README.md`, `CLAUDE.md` and the rest of the docs with
+the scanner itself, at `--fail-on=critical`. A key-shaped string written into a
+note, even as an example of what is *not* a key, is a critical finding and turns
+CI red (it did, on 2026-12-26, for three pushes). Describe such a value in
+words, and build any test value from two pieces at run time. Run the self-scan
+command from `ci.yml` before pushing a doc change.
