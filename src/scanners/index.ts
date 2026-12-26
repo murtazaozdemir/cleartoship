@@ -5,6 +5,8 @@ import { agentLogicScanner } from './agent-logic.js';
 import { secretsScanner } from './secrets.js';
 import { communityScanner } from './community.js';
 import { logicScanner } from './logic.js';
+import { workflowScanner } from './workflows.js';
+import { mcpStdoutScanner } from './mcp-stdout.js';
 import type { Scanner } from '../types.js';
 
 /**
@@ -20,6 +22,8 @@ export const SCANNERS: Scanner[] = [
   secretsScanner,
   logicScanner,
   agentLogicScanner,
+  workflowScanner,
+  mcpStdoutScanner,
   communityScanner,
 ];
 
@@ -31,4 +35,6 @@ export {
   secretsScanner,
   communityScanner,
   logicScanner,
+  workflowScanner,
+  mcpStdoutScanner,
 };

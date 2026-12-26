@@ -190,6 +190,9 @@ reaches a manifest.
 | **CTS083** | high | An agent tool the model may call on its own whose body **cannot be taken back** — deletes rows, moves money, sends mail, runs a shell — with nothing asking a person first (LLM03) |
 | **CTS084** | critical/high | The model's own answer traced into a sink that *runs* it: `eval`, `new Function`, a shell, raw SQL, `innerHTML`, `dangerouslySetInnerHTML` (LLM10) |
 | **CTS085** | high | A branch or a check that turns on what the model returned — the guess decides access (LLM07) |
+| **CTS086** | high/medium | A GitHub Actions `run:` script with the PR branch name (`github.head_ref`) or a workflow input pasted in through `${{ }}` — the shell sees the substituted text, so a crafted value runs. Issue and PR titles are VG214. Step and job outputs are not reported: most are verdicts and counts, and a static check cannot tell them from outside text |
+| **CTS087** | low | A workflow job with no `timeout-minutes` — the default is six hours, so a hung step holds the runner and anything waiting on it |
+| **CTS088** | medium | A file that starts an MCP server on stdio (`StdioServerTransport`) and also writes to stdout (`console.log`, `process.stdout.write`) — stdout is the protocol stream there. A server written without the SDK is not recognised |
 
 CTS080–CTS085 read JavaScript and TypeScript only. Agent code in Python (`openai`, `anthropic`,
 `langchain` and the rest) is not checked by them; when a scan finds Python that imports one of

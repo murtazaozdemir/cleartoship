@@ -1660,7 +1660,7 @@ one character of a short one, where a 15-character secret showed 12 and one of s
 showed whole; short URL passwords and ones containing `@` are found; a key past the old 8 KB cut
 on a long line is found (windows, 1 MB cap, the slow vendored rules on the first window only,
 255 ms for 1 MB); masking is one pass, so a mask is never masked again (`sk-proj-`); a snippet cut
-with no ellipsis is masked; `sk-learn-tutorial-for-beginners-2024` is not a key; `max_tokens`,
+with no ellipsis is masked; a lower-case hyphenated phrase that starts with `sk-` is not a key; `max_tokens`,
 `token_type`, `password_min_length` are not credentials; entropy counts code points; a meta key
 named `password` is masked whatever its value; Google keys ending in `-` or `_` and Slack `xoxe`
 tokens are found; a quoted password with spaces is found. *MCP (8 rows, `test/kits-mcp.test.js`,
@@ -1690,7 +1690,11 @@ push that does or a manual run. The kits section that tracked these is gone, eve
 
 **2026-12-25, a skill for using the scanner from other apps.** The CLI (`bin`), the MCP server (`--mcp`, tools `scan` and `triage_guide`) and the GitHub Action already existed; what was missing was a skill telling another app's session when to scan and how to read the result. `skills/cleartoship/SKILL.md` is that: run the `scan` tool or the CLI, read the verdict and exit codes (an incomplete run is never clear, `3` is not a pass), triage before fixing, never hide a finding to pass, and report a false positive with an anonymised reproduction. It lives in `skills/`, not `.claude/skills/`, because the sandbox does not allow writes there; nothing is installed under `~/.claude/skills` and no settings were changed. The new file scans clear (1 file, offline). The CLI-on-PATH line assumes an install the README describes; whether the package is on npm was not checked. Local commit, not pushed.
 
+**2026-12-26, three new checks, and two things the self-scan showed.** The kits audit's four classes were offered as candidate checks; two were taken. CTS086 (high/medium) is a `run:` script with `github.head_ref` or a workflow input pasted in through `${{ }}`; VG214 already covers issue and PR titles, so it was not repeated. A first version also took `steps.*.outputs.*` and `needs.*.outputs.*`; on this repo's own workflows it reported fifteen, every one a verdict or a count from its own action, so those were dropped rather than shipped as noise (test C1b holds that). CTS087 (low) is a job with no `timeout-minutes`; it found ten of this repo's own jobs, and all ten now carry one (20 to 30 minutes), `actionlint` clean. CTS088 (medium) is a file that imports `StdioServerTransport` and also calls `console.log/info/debug` or `process.stdout.write`; a stdio server written without the SDK is not recognised, and the README says so. Not taken: partial secret masking and masking only the first part of a text (class 1 and 2: how a helper is written varies too much to name without false positives), and `npx` that may download a tool (an ordinary, correct pattern). Eight tests in `test/ci-mcp-rules.test.js`. Separately, the CI self-scan includes `TODO.md`, and the text pushed in `64944e9` held a lower-case hyphenated `sk-` phrase that CTS030 reads as an OpenAI key, so the self-scan very likely failed on that push and on the two after it; that sentence is reworded. CTS030 flagging such a phrase is itself a false positive for outside users (the redaction path skips it, the scanner does not) and is open below. None of this was seen in CI from here.
+
 ## Open
+
+- [ ] **low** `CTS030` reads a lower-case hyphenated phrase starting `sk-` (a tutorial slug, in prose) as an OpenAI key. The masking code already skips these (`SK_SLUG`); the detector does not share that rule. Found 2026-12-26 when the self-scan flagged this file. Needs a reproduction and a check that a real `sk-proj-` / `sk-` key with digits and mixed case still fires.
 
 - **Self-audit 2026-12-23: 44 reproduced defects.** Every item was reproduced on a fixture with the
   built CLI; ★ = re-reproduced independently. FN = reported clean, FP = reported wrongly. Ordered
